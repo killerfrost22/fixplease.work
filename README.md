@@ -1,6 +1,6 @@
 # Fix Please [![Live site](https://img.shields.io/badge/live-fixplease.work-ff5b1a)](https://fixplease.work) [![Devpost](https://img.shields.io/badge/Devpost-GullHacks%202026%20winner-003e54?logo=devpost&logoColor=white)](https://devpost.com/software/fixplease) [![Demo video](https://img.shields.io/badge/demo-YouTube-ff0000?logo=youtube&logoColor=white)](https://www.youtube.com/watch?v=sM84YLBRj4I) [![Node.js 24](https://img.shields.io/badge/node-%3E%3D24-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 
-Fix Please is a phone-first web app (it works on desktop too) for reporting broken public infrastructure. Spot a pothole, a dead streetlight, or something broken on campus? Take a photo, drop a pin, and Fix Please works out who is responsible for that exact spot and writes the email for you, photo attached. You review it and send it from your own account. It was built at [GullHacks 2026](https://gullhacks2026.devpost.com/) (Salisbury University, Nov 7–8, 2026), where it won two prizes. This repo (`gullhacks26-Infra`) is where the team keeps building it.
+Fix Please is a phone-first web app (it works on desktop too) for reporting broken public infrastructure. Spot a pothole, a dead streetlight, or something broken on campus? Take a photo, drop a pin, and Fix Please works out who is responsible for that exact spot and writes the email for you. You review it, attach the photo, and send it from your own account. It was built at [GullHacks 2026](https://gullhacks2026.devpost.com/) (Salisbury University, Nov 7–8, 2026), where it won two prizes. This repo (`gullhacks26-Infra`) is where the team keeps building it.
 
 > [!NOTE]
 > Try it at **[fixplease.work](https://fixplease.work)**, read the [Devpost write-up](https://devpost.com/software/fixplease), or watch the [demo video](https://www.youtube.com/watch?v=sM84YLBRj4I).
@@ -32,7 +32,7 @@ Fix Please does not store reports or send anything on the user's behalf. There a
     - The description gives additional context about what and where the issue is.
     - Gemini uses Google Search grounding and URL context to find the responsible body and its published contact information.
 3. **Shows how sure it is.** The app returns a result that names the responsible office, explains why, and shows how confident it is ("Confirmed on an official site", "Best match. Worth a quick check.", or "We couldn't identify the office", which shows only the map facts). Contacts link to their sources, and "Before you send" warnings flag anything the user should know.
-4. **Drafts the email.** The app drafts an editable email (To, Subject, Message) with the photo attached. Gemini reads the note for what's broken, where exactly it is, and who may own it, so the email describes the problem and the exact spot in its words and greets the office the research found (if it found one), instead of pasting the note in. Only when a report has no photo and Gemini's description had to be removed does the note itself stand in. The user can send it with the phone's share sheet, download it as an `.eml` file, open it in their mail app, or copy it.
+4. **Drafts the email.** The app drafts an editable email (To, Subject, Message). The subject starts with "Repair request:". The message leads with what's broken, where, the exact spot, and a Google Maps link to the pin, then the description. Gemini reads the note for what's broken, where exactly it is, and who may own it, so the email describes the problem and the exact spot in its words and greets the office the research found (if it found one), instead of pasting the note in. Only when a report has no photo and Gemini's description had to be removed does the note itself stand in. The user opens it in Gmail (the app on iPhone, the website on a computer) or their default mail app, with To, subject, and message filled in, and attaches the photo there. On a computer they can also download it as an `.eml` file with the photo attached, or copy it.
 5. **Resists bots.** As many requests as possible should come from real people, so there is a self-hosted ALTCHA proof-of-work check, rate limits, and a same-origin check.
 6. **Private by design.** There are no accounts and no database, nothing is stored, and the user sends the email themselves. The Privacy page (`/privacy`) explains what is sent to Gemini.
 
@@ -51,7 +51,7 @@ flowchart LR
 
   VER --> R["Who fixes it<br/>+ how sure"]
   VER --> C["Contacts<br/>+ sources"]
-  VER --> E["Email draft<br/>photo attached"]
+  VER --> E["Email draft<br/>+ map link"]
   E --> S(["You send it"])
 
   classDef you fill:#ffe5d9,stroke:#b03a0b,color:#16181a
@@ -66,7 +66,7 @@ Orange boxes are your steps. Everything between them happens on the server, whic
 2. **Pin.** Photo location, "I'm standing here", address search, or tap the map. You confirm the pin.
 3. **Tell us more.** One free-text box: where exactly it is and what you noticed. This is often what separates "the city" from "the state highway department" or "the power company". Gemini treats it as clues (what's broken, where exactly, who may own it), and the email uses that reading rather than your words pasted in.
 4. **Find who fixes it.** The server pulls map facts for the pin: the nearest road and its route number, whether you're inside a city, town, or township (U.S. Census), the campus you're on and its website, and mapped streetlights and who runs them (OpenStreetMap via Overpass, with Nominatim as the fallback when Overpass is overloaded). Gemini then reads the photo and searches official city, county, state, campus, and utility sites. A second Gemini call turns that research into a structured report while the server loads the pages it cites. With the default model (`gemini-3.6-flash`), a full test report took 22 seconds from tap to result; the server gives up after 45.
-5. **Send.** On phones, "Send with photo" opens the share sheet with the photo attached. On desktop, download the email with the photo already attached, or open your mail app. We never send anything for you.
+5. **Send.** Save the photo, open the email in Gmail or your mail app (To, subject, and message are filled in), pick the account you send from, then attach the photo. Mail links can't carry a file, and Gmail drops a draft that switches accounts after a photo is attached, so the photo goes in last. On a computer you can instead download the email as an `.eml` file with the photo attached. We never send anything for you.
 
 ### Why you can trust the result
 
@@ -185,7 +185,7 @@ src/                       React app
                            Investigating, ResultView, EmailComposer, ContextChips, SearchSuggestions; state.ts
   pages/                   TechPage (/tech), PrivacyPage (/privacy)
   components/              Mark (wordmark with FIX circled, map-pin ring, headline paint ring), SiteChrome (header and footer)
-  lib/                     API client, captcha worker, photo prep, email and .eml builder, place labels (+ tests)
+  lib/                     API client, captcha worker, photo prep, email draft, mail links, and .eml builder, place labels (+ tests)
   styles/                  tokens.css (colors, type, spacing), then base, layout, flow, result, pages
   dev/                     Scene harness for design review: ?scene=<name> in dev only, absent from builds
 shared/types.ts            Types shared by the server and the app

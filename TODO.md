@@ -1,6 +1,6 @@
 # gullhacks26-Infra (Fix Please) — TODO
 
-Phone-first web app: snap a photo of broken infrastructure, pin the spot, and get who is responsible plus a ready-to-send email with the photo attached. No accounts, no database; the user sends the email themselves.
+Phone-first web app: snap a photo of broken infrastructure, pin the spot, and get who is responsible plus a ready-to-send email; the user attaches the photo and sends it from their own account. No accounts, no database.
 
 The original plan (a public report database with tracking codes, a browse map, and statuses) was replaced by the current no-database design. Items from that plan that conflict with it are listed under [Dropped](#dropped-from-the-original-plan).
 
@@ -56,10 +56,10 @@ The P0 list (needed for judging and the demo) is finished or no longer needed; s
 - [ ] **Spending cap on the live key.** Anyone who loads the public site can spend from the Gemini key, within the rate limits. Confirm the billed project has a budget alert or spending cap.
 - [ ] **Deploy notes.** Add the Render setup (build and start commands, environment variables, custom domain) to the README's Deploy section.
 - [ ] **Real-device pass on iPhone Safari and Android Chrome**, on https://fixplease.work:
-  - Take a photo (rear camera) and From your library, and the "Report without a photo" path (text-only Share)
+  - Take a photo (rear camera) and From your library, and the "Report without a photo" path (one "Open the email" step, nothing to attach)
   - Confirm iPhone HEIC photos open from the library and the camera (Safari decodes them natively), and that a HEIC on Android Chrome converts through heic-to
   - "I'm standing here" permission prompt and the denied path
-  - Send with photo share sheet
+  - Sending: "Open in Gmail" on iPhone (the undocumented `googlegmail:` scheme), with and without Gmail installed; "Open in mail app" on Android; "Save photo" lands in Files › Downloads (iPhone) or Downloads (Android) and attaches from Gmail; switching the From account before attaching keeps the draft
   - Add to Home Screen
   - Bot-check solve time on a mid-range phone (about 0.25 s on the dev desktop)
 - [ ] **Manual QA of failure paths:**
@@ -82,7 +82,7 @@ The P0 list (needed for judging and the demo) is finished or no longer needed; s
 
 ## Open — P2
 
-- [ ] **Wide screens (1920 px):** the note textarea runs about 120 characters per line, past the 75-character limit in `AGENTS.md`, and "Send with photo" wraps onto two lines in its fixed-width button column. Seen during the pilot review on Nov 20; the main site has the same layout.
+- [ ] **Wide screens (1920 px):** the note textarea runs about 120 characters per line, past the 75-character limit in `AGENTS.md`. Seen during the pilot review on Nov 20; the main site has the same layout.
 - [ ] **Real progress while a report runs.** The request is a single call with no progress events, so the screen lists what happens without claiming which step is running. Stream stage events from the server (e.g. SSE) to show real progress.
 - [ ] Google's search-suggestion chips are 32 px tall at 768 px and up (under our 44 px target) and follow the device's dark mode on our light page. Google's terms require showing them unchanged, so this can only change if Google's markup does.
 - [ ] For sustained public traffic, move off the public OSM tile server, Nominatim, and Overpass (usage policies), or self-host them. `NOMINATIM_BASE_URL` and `OVERPASS_URL` already make that a config change; tiles are hard-coded in `src/flow/PinMap.tsx`.
@@ -92,6 +92,14 @@ The P0 list (needed for judging and the demo) is finished or no longer needed; s
 - [ ] Shared store for rate limits and captcha replay state, so more than one instance can run. Both are in memory now.
 
 ---
+
+## Done (email and sending, Dec 17)
+
+- [x] Removed "Send with photo" (Web Share). On iPhone, Safari drops the share's title whenever a photo is shared, so Gmail put the whole message in the subject, and the To line was always empty. Gmail also loses a shared draft when the From account is switched after a photo is attached.
+- [x] Sending is three steps: Save photo (the metadata-free copy), Open the email (Gmail app through `googlegmail:` on iPhone, Gmail on the web on computers, mailto everywhere; To, subject, and message filled in, account picked before anything is attached), then attach the photo in the mail app. Computers keep "Download email" (`.eml` with the photo attached); every device keeps Copy. Without a photo it's one "Open the email" step.
+- [x] The email: the subject starts with "Repair request:"; What / Where / Exact spot / a Google Maps link to the pin come first, then the description; "I've attached a photo." without the file name; it ends with "or let me know who I should contact instead?". The Privacy page mentions the map link.
+- [x] Three browser review passes at 375, 768, 1440, and 1920 px with iPhone, Android, and desktop user agents (pass 1: save feedback moved next to its button, "Download email" kept on one line, two-digit stops like the report steps; pass 2: dark placeholder while the thumbnail decodes, shorter step copy; pass 3: no further changes).
+- [x] Checked on Dec 17: `src/lib/email.test.ts` passes (23 tests); `tsc --noEmit` and `vite build` are clean, first-load JS 99.8 kB gzip. Lighthouse mobile on the production build, `/`, `/tech`, `/privacy` on both hosts: Performance 97, Accessibility 100, Best Practices 100, LCP 2.3 s, CLS ≤ 0.046. axe: no violations on the result scenes (pilot with a photo, after saving it, no photo, pilot page down) at 375 and 1440 px. Not yet checked on a real phone; see the real-device pass above.
 
 ## Done (Greenbelt Station pilot, Nov 20)
 

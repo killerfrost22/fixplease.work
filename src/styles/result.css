@@ -288,10 +288,144 @@
   min-height: 16rem;
 }
 
+/* ---------------------------------------------------------------- sending: stops on a painted line, like the report */
+
+.send-steps {
+  --rail: 2rem;
+  display: grid;
+  margin-top: var(--space-2);
+}
+
+.send-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+/* The dashed line between stops; it turns to ink once a step is done. */
+.send-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--rail) + 4px);
+  bottom: 4px;
+  left: calc(var(--rail) / 2 - 1px);
+  border-left: 2px dashed var(--line-strong);
+}
+
+.send-step[data-status='done']:not(:last-child)::before {
+  border-left-style: solid;
+  border-left-color: var(--ink);
+}
+
+.send-step-num {
+  display: grid;
+  place-items: center;
+  width: var(--rail);
+  height: var(--rail);
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  font-weight: 800;
+  line-height: 1;
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out);
+}
+
+.send-step[data-status='active'] .send-step-num {
+  border-color: var(--paint);
+  background: var(--paint);
+  color: var(--ink);
+}
+
+.send-step[data-status='done'] .send-step-num {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.send-step-body {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-bottom: var(--space-6);
+}
+
+.send-step:last-child .send-step-body {
+  padding-bottom: 0;
+}
+
+.send-step-title {
+  font-size: var(--step-1);
+  font-weight: 750;
+  line-height: var(--leading-snug);
+  /* Centres the first line on its stop. */
+  padding-top: calc((var(--rail) - 1lh) / 2);
+}
+
+.send-step-text {
+  max-width: var(--measure);
+  color: var(--muted);
+}
+
+.inline-icon {
+  display: inline-block;
+  vertical-align: -0.15em;
+}
+
+.send-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-1);
+}
+
+/* Phones: buttons fill the row, so each is an easy target. */
+.send-actions .btn {
+  flex: 1 1 auto;
+}
+
+.send-thumb {
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: var(--radius-1);
+  object-fit: cover;
+  box-shadow: 0 0 0 1.5px var(--line);
+  /* Asphalt-dark while the photo decodes, so the frame never flashes empty paper. */
+  background: var(--asphalt-2);
+}
+
+.send-open {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.send-more {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.send-more-title {
+  color: var(--muted);
+  font-size: var(--step--1);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
 .send-options {
   display: grid;
-  gap: var(--space-4);
-  margin-top: var(--space-3);
+  gap: var(--space-3);
 }
 
 .send-options li {
@@ -299,29 +433,9 @@
   gap: var(--space-2);
 }
 
-.send-options .btn {
-  justify-self: stretch;
-}
-
 .send-options p {
   color: var(--muted);
   font-size: var(--step--1);
-}
-
-.inline-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25em;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  font-weight: 650;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  cursor: pointer;
 }
 
 .composer-status {
@@ -330,10 +444,18 @@
 }
 
 @media (min-width: 640px) {
+  .send-actions .btn {
+    flex: none;
+  }
+
   .send-options li {
-    grid-template-columns: 15rem minmax(0, 1fr);
+    grid-template-columns: 14rem minmax(0, 1fr);
     align-items: center;
     gap: var(--space-4);
+  }
+
+  .send-options .btn {
+    white-space: nowrap;
   }
 }
 

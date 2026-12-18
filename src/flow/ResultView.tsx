@@ -47,7 +47,7 @@ export function ResultView({ report, place, details, photo, pinContext, onStartO
   const headingRef = useRef<HTMLHeadingElement>(null);
   const { responsibility: r } = report;
   const draft = useMemo(
-    () => createEmailDraft({ report, place, details, photoFileName: photo?.fileName ?? null }),
+    () => createEmailDraft({ report, place, details, hasPhoto: photo !== null }),
     [report, place, details, photo],
   );
   const context = report.context ?? pinContext;

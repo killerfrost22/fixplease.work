@@ -129,7 +129,10 @@ export function PrivacyPage() {
             </li>
             <li className="rule">
               <h3>The email</h3>
-              <p>You send it, from your own account. Fix Please never sends anything for you.</p>
+              <p>
+                You send it, from your own account. It includes a Google Maps link to the pin you confirmed, so the office
+                can find the spot. Fix Please never sends anything for you.
+              </p>
             </li>
           </ol>
         </section>

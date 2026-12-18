@@ -1,4 +1,4 @@
-import type { Investigation, IssueKind, Place } from '../../shared/types';
+import type { Coordinates, Investigation, IssueKind, Place } from '../../shared/types';
 import { describePlace, stripCoordinates } from './place';
 
 export interface EmailDraft {
@@ -27,9 +27,17 @@ const KIND_TITLES: Record<IssueKind, string> = {
 const EMAIL_PATTERN = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
 const oneLine = (text: string) => text.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
 
+/** A Google Maps link with a pin on the spot the user confirmed, so the office can find it. */
+function mapLink({ latitude, longitude }: Coordinates): string {
+  // Six decimals is about 10 cm. Maps URLs want the comma between the two encoded.
+  const degrees = (value: number) => String(Number(value.toFixed(6)));
+  return `https://www.google.com/maps/search/?api=1&query=${degrees(latitude)}%2C${degrees(longitude)}`;
+}
+
 /**
  * The email the user sends themselves. The problem and the exact spot are Gemini's reading of the photo and the note,
  * so the note itself isn't pasted in; the location comes from the pin. Only facts from the report; nothing made up.
+ * The facts an office sorts reports by come first, one per line. Coordinates appear only in the map link.
  */
 export function createEmailDraft(input: {
   report: Investigation;
@@ -39,45 +47,73 @@ export function createEmailDraft(input: {
    * `null`), because then it's the only description of the problem left.
    */
   details: string;
-  /** `null` when the report has no photo; the email then never mentions one. */
-  photoFileName: string | null;
+  /** `false` when the report has no photo; the email then never mentions one. */
+  hasPhoto: boolean;
 }): EmailDraft {
-  const { report, place, details, photoFileName } = input;
+  const { report, place, details, hasPhoto } = input;
   const { issue, responsibility } = report;
   const published = responsibility.email?.value.trim() ?? '';
   const to = EMAIL_PATTERN.test(published) ? published : '';
 
-  const title = stripCoordinates(oneLine(issue.title)) || KIND_TITLES[issue.kind];
+  const title = stripCoordinates(oneLine(issue.title)).replace(/[.!?]+$/, '') || KIND_TITLES[issue.kind];
   const where = describePlace(place, report.context);
   const spotText = issue.spot ? stripCoordinates(oneLine(issue.spot)).replace(/\.+$/, '') : '';
   // Gemini often keeps the note's lowercase ("northbound lane"); after a label it reads as a fragment.
   const spot = spotText.charAt(0).toUpperCase() + spotText.slice(1);
   const recipient = responsibility.department?.trim() || responsibility.organization?.trim();
-  const summary = stripCoordinates((issue.summary ?? (photoFileName ? '' : details)).trim());
+  const summary = stripCoordinates((issue.summary ?? (hasPhoto ? '' : details)).trim());
 
   const lines = [recipient ? `Hello ${oneLine(recipient)},` : 'Hello,', ''];
-  lines.push(`I'm writing to report a problem that needs repair: ${title.replace(/[.!?]+$/, '')}.`);
-  if (summary) lines.push('', summary);
-  lines.push('');
-  if (where) lines.push(`Location: ${where}`);
-  if (spot) lines.push(`${where ? 'Exact spot' : 'Location'}: ${spot}`);
-  if (where || spot) lines.push('');
-  if (photoFileName) lines.push(`I've attached a photo (${photoFileName}).`, '');
-  lines.push('Could you please arrange a repair, or let me know if this should go to a different office?', '');
+  lines.push("I'd like to report a problem that needs repair.", '');
+  lines.push(`What: ${title}`);
+  if (where) lines.push(`Where: ${where}`);
+  if (spot) lines.push(`${where ? 'Exact spot' : 'Where'}: ${spot}`);
+  lines.push(`Map: ${mapLink(place)}`, '');
+  if (summary) lines.push(summary, '');
+  if (hasPhoto) lines.push("I've attached a photo.", '');
+  lines.push('Could you please arrange a repair, or let me know who I should contact instead?', '');
   lines.push('Thank you,');
 
   return {
     to,
-    subject: oneLine(where ? `${title} near ${where}` : title),
+    subject: oneLine(`Repair request: ${where ? `${title} near ${where}` : title}`),
     body: lines.join('\n'),
   };
 }
 
+// `@` stays literal: some mail apps don't decode %40 in the address.
+const encodeAddress = (address: string) => encodeURIComponent(address).replace(/%40/g, '@');
+
+/** The default mail app: Gmail, Apple Mail, Outlook, or whatever the device or browser hands mail links to. */
 export function buildMailto(draft: EmailDraft): string {
-  // `@` stays literal: some mail apps don't decode %40 in the address.
-  const to = encodeURIComponent(draft.to).replace(/%40/g, '@');
   const body = draft.body.replace(/\r?\n/g, '\r\n');
-  return `mailto:${to}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(body)}`;
+  return `mailto:${encodeAddress(draft.to)}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(body)}`;
+}
+
+/** Gmail's compose window on the web, in the Google account the browser signed in to first. */
+export function buildGmailWebUrl(draft: EmailDraft): string {
+  const to = draft.to ? `&to=${encodeAddress(draft.to)}` : '';
+  const subject = encodeURIComponent(draft.subject);
+  return `https://mail.google.com/mail/?view=cm&fs=1${to}&su=${subject}&body=${encodeURIComponent(draft.body)}`;
+}
+
+/**
+ * The Gmail app's compose screen on iPhone and iPad. Google doesn't document the `googlegmail:` scheme, but it's the
+ * only way into the app from a web page there: links to mail.google.com open the website instead.
+ */
+export function buildGmailAppUrl(draft: EmailDraft): string {
+  const subject = encodeURIComponent(draft.subject);
+  return `googlegmail:///co?to=${encodeAddress(draft.to)}&subject=${subject}&body=${encodeURIComponent(draft.body)}`;
+}
+
+/** Picks the mail links that work here: the Gmail app on iOS, Gmail on the web on computers, mailto everywhere. */
+export type MailPlatform = 'ios' | 'android' | 'desktop';
+
+export function detectMailPlatform(userAgent: string, maxTouchPoints: number): MailPlatform {
+  // iPadOS Safari reports a Mac; touch support gives it away.
+  if (/iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)) return 'ios';
+  if (/Android/.test(userAgent)) return 'android';
+  return 'desktop';
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

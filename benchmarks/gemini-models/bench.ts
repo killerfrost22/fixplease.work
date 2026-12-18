@@ -135,7 +135,7 @@ async function runOne(variant: string, benchCase: BenchCase, repeat: number) {
         report,
         place: run.request.location,
         details: run.request.details,
-        photoFileName: benchCase.photo ? 'photo.jpg' : null,
+        hasPhoto: benchCase.photo !== null,
       })
     : null;
   const row: RunRow = {

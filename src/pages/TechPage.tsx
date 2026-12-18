@@ -33,8 +33,8 @@ const PIPELINE = [
   },
   {
     title: 'Your email',
-    text: 'Gemini reads your note for what’s broken and where exactly, and the app drafts the email from that, with the photo attached if you added one. You edit it and send it from your own account.',
-    tags: ['Web Share API', '.eml', 'mailto'],
+    text: 'Gemini reads your note for what’s broken and where exactly, and the app drafts the email from that, with a Google Maps link to your pin. You open it in Gmail or your mail app, attach the photo if you added one, and send it from your own account.',
+    tags: ['mailto', 'Gmail compose links', '.eml'],
   },
 ];
 
