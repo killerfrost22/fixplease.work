@@ -4,7 +4,7 @@ import { PILOT } from '../lib/pilot';
 import { Link } from '../router';
 import { Wordmark } from './Mark';
 
-export const REPO_URL = 'https://github.com/killerfrost22/gullhacks26-Infra';
+export const REPO_URL = 'https://github.com/killerfrost22/fixplease.work';
 
 export function SiteHeader() {
   return (

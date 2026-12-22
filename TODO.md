@@ -1,4 +1,4 @@
-# gullhacks26-Infra (Fix Please) — TODO
+# fixplease.work (Fix Please) — TODO
 
 Phone-first web app: snap a photo of broken infrastructure, pin the spot, and get who is responsible plus a ready-to-send email; the user attaches the photo and sends it from their own account. No accounts, no database.
 
@@ -12,7 +12,7 @@ The original plan (a public report database with tracking codes, a browse map, a
 - Live at https://fixplease.work on Render, behind Cloudflare. DNS stays at Porkbun (the apex A record points at Render). `/api/health` shows `researchConfigured: true`, and `http://` and `www` redirect (301) to `https://fixplease.work/`. Checked on Nov 9 with `curl`; no full report was run on the live site.
 - Domain: `fixplease.work`, registered at Porkbun on 2026-11-07 (renews 2027-11-07).
 - Only `main` is left. The merged feature branches were deleted locally and on GitHub on Nov 9.
-- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build` on pushes to `main` and on pull requests (added Dec 21; it runs for the first time on the next push).
+- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build` on pushes to `main` and on pull requests (added Dec 21, passing since `2ee8393`).
 - **Greenbelt Station pilot** is live at https://gbs.fixplease.work since Nov 20. Porkbun has a `CNAME` from `gbs` to `fixplease.onrender.com`, and it's a custom domain on the same Render service, with a Google Trust Services certificate valid to Feb 18, 2027 (Render renews it). Setup steps are in the README under [Deploy → Pilot subdomain](README.md#pilot-subdomain).
 
 Live on https://gbs.fixplease.work on Nov 20, right after the domain was added:

@@ -8,7 +8,7 @@ Fix Please ([fixplease.work](https://fixplease.work)) is a phone-first web app f
 - **Site:** https://fixplease.work
 - **Devpost:** https://devpost.com/software/fixplease
 - **Demo video:** https://www.youtube.com/watch?v=sM84YLBRj4I
-- **Code:** https://github.com/killerfrost22/gullhacks26-Infra
+- **Code:** https://github.com/killerfrost22/fixplease.work
 - **Categories:** Public Systems & Infrastructure; AI & Autonomous Systems
 
 This is our long-form write-up. The shorter text the judges read is on the Devpost page.

@@ -1,6 +1,6 @@
 # Fix Please [![Live site](https://img.shields.io/badge/live-fixplease.work-ff5b1a)](https://fixplease.work) [![Devpost](https://img.shields.io/badge/Devpost-GullHacks%202026%20winner-003e54?logo=devpost&logoColor=white)](https://devpost.com/software/fixplease) [![Demo video](https://img.shields.io/badge/demo-YouTube-ff0000?logo=youtube&logoColor=white)](https://www.youtube.com/watch?v=sM84YLBRj4I) [![Node.js 24](https://img.shields.io/badge/node-%3E%3D24-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 
-Fix Please is a phone-first web app (it works on desktop too) for reporting broken public infrastructure. Spot a pothole, a dead streetlight, or something broken on campus? Take a photo, drop a pin, and Fix Please works out who is responsible for that exact spot and writes the email for you. You review it, attach the photo, and send it from your own account. It was built at [GullHacks 2026](https://gullhacks2026.devpost.com/) (Salisbury University, Nov 7–8, 2026), where it won two prizes. This repo (`gullhacks26-Infra`) is where the team keeps building it.
+Fix Please is a phone-first web app (it works on desktop too) for reporting broken public infrastructure. Spot a pothole, a dead streetlight, or something broken on campus? Take a photo, drop a pin, and Fix Please works out who is responsible for that exact spot and writes the email for you. You review it, attach the photo, and send it from your own account. It was built at [GullHacks 2026](https://gullhacks2026.devpost.com/) (Salisbury University, Nov 7–8, 2026), where it won two prizes. This repo (`fixplease.work`) is where the team keeps building it.
 
 > [!NOTE]
 > Try it at **[fixplease.work](https://fixplease.work)**, read the [Devpost write-up](https://devpost.com/software/fixplease), or watch the [demo video](https://www.youtube.com/watch?v=sM84YLBRj4I).
@@ -109,12 +109,12 @@ You need [Node.js 24](https://nodejs.org) (check with `node --version`) and [Git
 1. Clone the source code and install packages:
 
    ```sh
-   git clone https://github.com/killerfrost22/gullhacks26-Infra.git
-   cd gullhacks26-Infra
+   git clone https://github.com/killerfrost22/fixplease.work.git
+   cd fixplease.work
    npm install
    ```
 
-   Using SSH? Clone `git@github.com:killerfrost22/gullhacks26-Infra.git` instead.
+   Using SSH? Clone `git@github.com:killerfrost22/fixplease.work.git` instead.
 
 2. Add your key:
 
