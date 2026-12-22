@@ -42,6 +42,12 @@ export default defineConfig({
       name: 'desktop',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
+    // Safari's engine with an iPhone's screen, touch, and user agent, so the page takes its iPhone paths (the Gmail
+    // app link, saving the photo to Files). Not a real iPhone: the real-device pass in TODO.md still stands.
+    {
+      name: 'iphone',
+      use: { ...devices['iPhone 15'] },
+    },
   ],
   webServer: [server(PORT, 'on'), server(PORT_NO_RESEARCH, 'off')],
 });

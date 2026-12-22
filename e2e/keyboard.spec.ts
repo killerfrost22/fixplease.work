@@ -31,7 +31,10 @@ async function tabTo(page: Page, target: Locator, maxPresses = 80) {
   throw new Error(`${maxPresses} presses of Tab never reached ${target}`);
 }
 
-test('the whole report works from the keyboard, with focus always visible', async ({ page }) => {
+test('the whole report works from the keyboard, with focus always visible', async ({ page, browserName }) => {
+  // Safari's Tab skips links unless "Press Tab to highlight each item on a webpage" is on (Option-Tab otherwise,
+  // which Playwright's WebKit can't press outside macOS), so WebKit checks every stop except links.
+  const tabsToLinks = browserName !== 'webkit';
   await page.goto('/');
 
   await tabTo(page, page.getByRole('button', { name: 'Report without a photo' }));
@@ -62,9 +65,9 @@ test('the whole report works from the keyboard, with focus always visible', asyn
   await expect(heading).toBeFocused(RESULT_WAIT);
 
   // The answer and the email are reachable too.
-  await tabTo(page, page.getByRole('link', { name: 'District 3 maintenance' }));
+  if (tabsToLinks) await tabTo(page, page.getByRole('link', { name: 'District 3 maintenance' }));
   const to = page.getByRole('textbox', { name: 'To', exact: true });
   await tabTo(page, to);
   await expect(to).toHaveValue(OFFICE_EMAIL);
-  await tabTo(page, page.getByRole('link', { name: /^(Open in mail app|Other mail app)$/ }));
+  if (tabsToLinks) await tabTo(page, page.getByRole('link', { name: /^(Open in mail app|Other mail app)$/ }));
 });
