@@ -12,7 +12,7 @@ The original plan (a public report database with tracking codes, a browse map, a
 - Live at https://fixplease.work on Render, behind Cloudflare. DNS stays at Porkbun (the apex A record points at Render). `/api/health` shows `researchConfigured: true`, and `http://` and `www` redirect (301) to `https://fixplease.work/`. Live reports are recorded below (Nov 20, Dec 21, Dec 22).
 - Domain: `fixplease.work`, registered at Porkbun on 2026-11-07 (renews 2027-11-07).
 - Only `main` is left. The merged feature branches were deleted locally and on GitHub on Nov 9.
-- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build`, and an `e2e` job runs the Playwright tests against the build in Chromium and WebKit, on pushes to `main` and on pull requests (unit job since Dec 21; e2e since Dec 22, WebKit since `e162ac9`; both passing on `bee1874`, e2e 36 passed in 2 min 9 s).
+- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build`, and an `e2e` job runs the Playwright tests against the build in Chromium and WebKit, on pushes to `main` and on pull requests (unit job since Dec 21; e2e since Dec 22, WebKit since `e162ac9`). Both pass on `1fbce09`; the e2e job runs in the Playwright image in about 1.5 min (36 passed).
 - **Greenbelt Station pilot** is live at https://gbs.fixplease.work since Nov 20. Porkbun has a `CNAME` from `gbs` to `fixplease.onrender.com`, and it's a custom domain on the same Render service, with a Google Trust Services certificate valid to Feb 18, 2027 (Render renews it). Setup steps are in the README under [Deploy → Pilot subdomain](README.md#pilot-subdomain).
 
 Live on Dec 22, after deploying `843057b` (Render served each push within about a minute):
