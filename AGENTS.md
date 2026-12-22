@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Every agent working on this repository MUST follow these rules for all website work in `gullhacks26-Infra`.
+Every agent working on this repository MUST follow these rules for all website work in `fixplease.work`.
 
 ## Quality benchmark
 
