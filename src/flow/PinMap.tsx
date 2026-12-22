@@ -27,6 +27,8 @@ const SPOT_ZOOM = 18;
 const CANDIDATE_TAP_PX = 44;
 /** Keeps fanned markers far enough out that the leader line to the real spot shows past the disc. */
 const FAN_MIN_RADIUS_PX = 30;
+/** Leaflet rounds each marker to whole pixels, which can pull two fanned neighbours up to ~1.4 px closer. */
+const FAN_ROUNDING_SLACK_PX = 2;
 /** Room for the zoom buttons (top left), the attribution (bottom), and a fanned group around the results. */
 const CANDIDATE_PADDING = { paddingTopLeft: L.point(72, 48), paddingBottomRight: L.point(48, 56) };
 /** The pilot's circle as map bounds; `null` off a pilot site. */
@@ -210,7 +212,10 @@ export default function PinMap({
           continue;
         }
         const middle = group.reduce((sum, index) => sum.add(projected[index]), L.point(0, 0)).divideBy(group.length);
-        const radius = Math.max(FAN_MIN_RADIUS_PX, CANDIDATE_TAP_PX / 2 / Math.sin(Math.PI / group.length));
+        const radius = Math.max(
+          FAN_MIN_RADIUS_PX,
+          (CANDIDATE_TAP_PX + FAN_ROUNDING_SLACK_PX) / 2 / Math.sin(Math.PI / group.length),
+        );
         group.forEach((index, slot) => {
           const angle = -Math.PI / 2 + (2 * Math.PI * slot) / group.length;
           const shown = map.unproject(middle.add(L.point(Math.cos(angle) * radius, Math.sin(angle) * radius)));

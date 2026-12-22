@@ -105,11 +105,14 @@
 
 /* ---------------------------------------------------------------- search-result markers */
 
+/* Round, so the tap target matches the fan-out math (centers at least 44 px apart): browsers don't take taps outside
+   the curve, and fanned neighbours' square corners would otherwise overlap. */
 .cand-icon {
   display: grid;
   place-items: center;
   background: none;
   border: 0;
+  border-radius: 50%;
 }
 
 /* The visible disc is 28 px; the 44 px icon box around it is the tap target. */
