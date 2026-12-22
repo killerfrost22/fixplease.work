@@ -8,12 +8,24 @@ The original plan (a public report database with tracking codes, a browse map, a
 
 **Result.** Fix Please won two prizes at GullHacks 2026 (Nov 7–8): **Winner, Public Systems & Infrastructure** and **Winner, [MLH] Build Your Hackathon A-Team with SpaceXSI**. Devpost: https://devpost.com/software/fixplease. Demo video: https://www.youtube.com/watch?v=sM84YLBRj4I.
 
-**Status (as of 2026-11-09, `main`)**
-- Live at https://fixplease.work on Render, behind Cloudflare. DNS stays at Porkbun (the apex A record points at Render). `/api/health` shows `researchConfigured: true`, and `http://` and `www` redirect (301) to `https://fixplease.work/`. Checked on Nov 9 with `curl`; no full report was run on the live site.
+**Status (as of 2026-12-22, `main`)**
+- Live at https://fixplease.work on Render, behind Cloudflare. DNS stays at Porkbun (the apex A record points at Render). `/api/health` shows `researchConfigured: true`, and `http://` and `www` redirect (301) to `https://fixplease.work/`. Live reports are recorded below (Nov 20, Dec 21, Dec 22).
 - Domain: `fixplease.work`, registered at Porkbun on 2026-11-07 (renews 2027-11-07).
 - Only `main` is left. The merged feature branches were deleted locally and on GitHub on Nov 9.
-- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build` on pushes to `main` and on pull requests (added Dec 21, passing since `2ee8393`).
+- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build`, and an `e2e` job runs the Playwright tests against the build, on pushes to `main` and on pull requests (unit job since Dec 21; e2e since Dec 22; both passing on `843057b`).
 - **Greenbelt Station pilot** is live at https://gbs.fixplease.work since Nov 20. Porkbun has a `CNAME` from `gbs` to `fixplease.onrender.com`, and it's a custom domain on the same Render service, with a Google Trust Services certificate valid to Feb 18, 2027 (Render renews it). Setup steps are in the README under [Deploy → Pilot subdomain](README.md#pilot-subdomain).
+
+Live on Dec 22, after deploying `843057b` (Render served each push within about a minute):
+- Rate limits now count each visitor: four requests, three of them with spoofed `X-Forwarded-For` or `X-Real-IP` headers, all got the same `pk`, equal to base64 of the first 12 hex characters of sha256 of the IP Cloudflare saw. A forged `CF-Connecting-IP` gets Cloudflare's 403 on all three hosts (fixplease.work, gbs.fixplease.work, fixplease.onrender.com).
+- Map facts from Render with Overpass failing: US 1 at 8600 Baltimore Avenue → "Baltimore Ave", US 1, 6 m (0.5 s); McKeldin Library → University of Maryland campus (0.6 s); 2213 Tecumseh Street → Tecumseh St, unincorporated Prince George's County (1.0 s). All marked partial: street lights still need Overpass.
+- No-photo report at 2213 Tecumseh Street: progress streamed through Cloudflare as it happened (map facts done at 0.3 s, search at 9.2 s, page checks at 11.3 s with "Tried 3 pages, 0 loaded", then the second look), and the result came at 18.1 s: "Best match", Prince George's County, Department of Public Works and Transportation, sources from msa.maryland.gov and roads.maryland.gov, the warning that princegeorgescountymd.gov turned our server away, no contacts. The same spot on Dec 21 ended "We couldn't identify the office". No console errors.
+- Pilot report on gbs.fixplease.work ("Davis Point Lane" search, no photo): facts, read, and contact ran side by side and the result came at 3.4 s, To `greenhoa@ciramail.com`, no warnings, no console errors, and no failed requests (the fix in `843057b`).
+- Service worker: registered on fixplease.work, its caches hold `/` and `/assets/` files only, and with the network off `/tech` still opened with both fonts.
+
+Last measured on Dec 22, on a local production build:
+- 252/252 unit tests and 22/22 end-to-end tests (11 each at 375 and 1440 px, about 14 s) pass; `tsc --noEmit` (app and `e2e/`) and `vite build` are clean. First-load JS is 101.6 kB gzip.
+- Lighthouse mobile on `/`, `/tech`, `/privacy`: Performance 97, Accessibility 100, Best Practices 100, SEO 100; LCP 2.3 s, CLS ≤ 0.046, TBT 0 ms.
+- axe: no violations on `/privacy`, `/tech`, and the progress scenes (`investigating-search`, `investigating-check`, `investigating-second-look`) at 375, 768, 1440, and 1920 px, with no horizontal scroll. The e2e tests find no serious or critical issues on the hero, pin, note, result, `/tech`, and `/privacy` at both sizes.
 
 Live on https://gbs.fixplease.work on Nov 20, right after the domain was added:
 - A report inside the circle (sidewalk photo on Davis Point Lane) → "Greenbelt Station pilot", Greenbelt Station Master Association, To `greenhoa@ciramail.com` in 4.9 s. The server loaded the association's community-information page from Render and found the inbox on it. No warnings, no console errors.
@@ -51,10 +63,8 @@ The P0 list (needed for judging and the demo) is finished or no longer needed; s
 ## Open — P1
 
 - [ ] **Confirm the pilot with the association.** Every report inside the circle is addressed to `greenhoa@ciramail.com`, including the five roads its own page lists as City of Greenbelt public roads (Rock Quarry, Greenbelt Station Parkway, North and South Center Drive, Stream Bank Lane), which it says go to the city's Public Works Department. If the association wants those sent to the city instead, the pilot needs a road-by-road split, and the city's inbox would have to come from a page the server loads.
-- [ ] **Rate limits aren't per visitor on Render.** On Nov 20, five requests in a row from one client got five different rate-limit keys, and none was the client's IP (the `pk` in `RateLimit-Policy` is the first 12 hex characters of sha256(key), base64-encoded). So `RESEARCH_RATE_LIMIT`, the cost guard on the Gemini key, is spread over a rotating pool of proxy addresses instead of one bucket per visitor. A spoofed `X-Forwarded-For` didn't change the key. Behind Render's proxy and Cloudflare, `TRUST_PROXY` stops one hop short: if it's `1`, set `2`; if it's empty, set `1`. Then check from outside that the key is stable, equals the hash of the client's IP, and ignores a spoofed header.
-- [ ] **Nominatim failed from Render for a few minutes on Nov 20.** From about 14:03 to 14:05 UTC every search and reverse lookup on the live site got `GEOCODER_UNAVAILABLE` within 2 s, while the same request from another network answered in 0.5 s. It recovered on its own. The server now logs why (`[geo] address lookup failed: <host> answered HTTP <status>`), so read Render's logs the next time it happens. If it's 403 or 429 on Render's shared outbound IPs, move search to a geocoder with its own quota, or add a fallback such as Photon (komoot), which would be a new recipient on the Privacy page.
+- [ ] **Place-name search still needs Nominatim.** From about 14:03 to 14:05 UTC on Nov 20, every search and reverse lookup on the live site got `GEOCODER_UNAVAILABLE` within 2 s, while the same request from another network answered in 0.5 s. Since Dec 22, street addresses fall back to the Census geocoder and pin labels to Census road and boundary data, but a place name ("McKeldin Library") still fails while Nominatim is down. The server logs why (`[geo] address lookup failed: <host> answered HTTP <status>`); if Render's shared outbound IPs get 403 or 429, move search to a geocoder with its own quota, or add Photon (komoot), which would be a new recipient on the Privacy page.
 - [ ] **Spending cap on the live key.** Anyone who loads the public site can spend from the Gemini key, within the rate limits. Confirm the billed project has a budget alert or spending cap.
-- [ ] **Deploy notes.** Add the Render setup (build and start commands, environment variables, custom domain) to the README's Deploy section.
 - [ ] **Real-device pass on iPhone Safari and Android Chrome**, on https://fixplease.work:
   - Take a photo (rear camera) and From your library, and the "Report without a photo" path (one "Open the email" step, nothing to attach)
   - Confirm iPhone HEIC photos open from the library and the camera (Safari decodes them natively), and that a HEIC on Android Chrome converts through heic-to
@@ -62,25 +72,32 @@ The P0 list (needed for judging and the demo) is finished or no longer needed; s
   - Sending: "Open in Gmail" on iPhone (the undocumented `googlegmail:` scheme), with and without Gmail installed; "Open in mail app" on Android; "Save photo" lands in Files › Downloads (iPhone) or Downloads (Android) and attaches from Gmail; switching the From account before attaching keeps the draft
   - Add to Home Screen
   - Bot-check solve time on a mid-range phone (about 0.25 s on the dev desktop)
-- [ ] **Overpass is unreliable.** The public `overpass-api.de` returned 502s and timeouts all afternoon on Nov 7, and two mirrors timed out too, so road, route-number, campus, and streetlight facts were missing (context marked partial; Census and Nominatim still answered). On Nov 20, every live lookup came back without a road, and from another network the app's query timed out after 15 s on `overpass-api.de`, `overpass.private.coffee`, `maps.mail.ru`, and `overpass.kumi.systems` alike. Failures are now logged (`[geo] Overpass failed, skipping it for 60 s: …`). Point `OVERPASS_URL` at an instance that answers, or self-host.
-  - Dec 21, the app's query for a Baltimore Avenue pin, from a home network: `overpass-api.de` answered 502 or nothing within 20 s; `overpass.private.coffee` and `overpass.kumi.systems` answered within a second with an HTML "runtime error: open64 … osm3s_osm_base" page (their database was down); `maps.mail.ru` answered the full query in 10.7 s, past the app's 8 s limit. The `is_in` part (campus) was the slowest everywhere: alone it timed out at 20 s on `overpass-api.de` and `maps.mail.ru`. Both live reports that day were missing map facts.
+- [ ] **Street lights still need Overpass.** The public `overpass-api.de` returned 502s and timeouts on Nov 7, Nov 20, Dec 21, and Dec 22, and the mirrors were down or slower than the app's limit (Dec 21: `maps.mail.ru` took 10.7 s; `overpass.private.coffee` and `overpass.kumi.systems` answered with a database error). Since Dec 22, Census TIGERweb stands in for the road, route number, and campus, but nothing replaces mapped street lights and their operator, so every context is still marked partial while Overpass is down. Point `OVERPASS_URL` at an instance that answers, or self-host.
 - [ ] **Domain email.** Set up Porkbun email forwarding for something like `hello@fixplease.work`. Use it in `GEOCODER_USER_AGENT` and as the contact on the site.
 - [ ] **Screen-reader pass** (VoiceOver on iPhone, NVDA on Windows) through the whole flow. Automated checks are in the Status block.
-- [ ] **Campus fallback is weak.** When Overpass fails, the campus comes from Nominatim's reverse lookup, which finds it only if the mapped object at the pin is the university itself (at the UMD pin it returned a ChargePoint charger).
-- [ ] **Prince George's County's site blocks the page checks.** `princegeorgescountymd.gov` answers the server's page loader with HTTP 403 (it answered `curl` the same way on Nov 19), so no county page loads and every report the model correctly routes to PG County DPW&T ends "We couldn't identify the office". All three models in the Nov 19 benchmark (case D) named the county correctly and were withheld every time. College Park sits in this county. Find out what the site's bot protection accepts, or confirm through another official source the county publishes.
-  - Dec 21: the block is Akamai's (`Server-Timing: ak_p`, a cached 403 from the CDN edge). The home page, the DPW&T page, and even `/robots.txt` answer 403 to a desktop Chrome user agent with browser `Accept` headers too, so changing the page loader's headers won't get through.
+- [ ] **Watch the second look.** It went 3 for 3 on benchmark case D and named the office in the one live report it ran (Dec 22), a small sample. Its "names the office" rule accepts any official page that names the office (an MDOT SHA district page counted), so the verdict stays a hedged best match. When it finds nothing usable, the report takes 4–8 s longer with the same answer, and it's skipped when research runs past about 30 s. Prince George's County reports still get no phone or email: numbers aren't taken from other sites' pages, and the county's inbox shows only if the model names it from the Maryland Manual.
 
 ## Open — P2
 
-- [ ] **Real progress while a report runs.** The request is a single call with no progress events, so the screen lists what happens without claiming which step is running. Stream stage events from the server (e.g. SSE) to show real progress.
 - [ ] Google's search-suggestion chips are 32 px tall at 768 px and up (under our 44 px target) and follow the device's dark mode on our light page. Google's terms require showing them unchanged, so this can only change if Google's markup does.
 - [ ] For sustained public traffic, move off the public OSM tile server, Nominatim, and Overpass (usage policies), or self-host them. `NOMINATIM_BASE_URL` and `OVERPASS_URL` already make that a config change; tiles are hard-coded in `src/flow/PinMap.tsx`.
 - [ ] More than one photo per report (currently exactly one).
-- [ ] Service worker for the app shell (the manifest and icons already exist).
-- [ ] Component / end-to-end tests. Current tests cover `server/`, `shared/`, and `src/lib/` only.
+- [ ] The service worker waits for the network with no timeout before falling back to the kept shell, so on a very weak connection the page waits rather than opening offline. A short timeout on navigations would fix that.
 - [ ] Shared store for rate limits and captcha replay state, so more than one instance can run. Both are in memory now.
 
 ---
+
+## Done (Dec 22)
+
+- [x] **Rate limits count each visitor on Render.** Every request reaches a Render service through Cloudflare, so `req.ip` was a rotating Cloudflare address. With `RENDER=true` (Render sets it), limits key on `CF-Connecting-IP`, which Cloudflare sets and refuses from clients; IPv6 shares a limit per /56. Checked live (Status block). README has the Render setup and how to check the key.
+- [x] **Census fallbacks for map facts and address search.** TIGERweb runs beside Overpass on every lookup and fills the road, route number, and campus when Overpass fails or is slow; campus order is Overpass, TIGERweb, Nominatim. One lookup per spot is shared by the pin step and the report, and the report gets the facts that arrived when it stops waiting instead of nothing. Overpass's limit is 6 s, and callers wait about 1 s for it once TIGER has answered. With Nominatim down, street-address search uses the Census geocoder and the pin's label comes from Census road and boundary data. Privacy, `/tech`, and README name the new Census uses.
+- [x] **Second look for Prince George's County.** When research names an office but none of its official pages load, one more Gemini call with Google Search looks for other official sites that name it, without the photo or the note. Only government and university pages Google returns are loaded; a site that refused us, its subdomains, mirrors, caches, and archives are never contacted. Live it answered Tecumseh Street with Prince George's County DPW&T as a best match (Status block). `html.ts` also reads pages that never close `<head>`, which made the Maryland Manual read as empty.
+- [x] **Real progress while a report runs.** The pipeline reports each step's start and end, POST /api/investigate streams them as Server-Sent Events when asked, and the investigating screen shows each step as done, in progress, or not started, with page counts. Old pages still get plain JSON. Progress arrived in real time through Cloudflare on both hosts.
+- [x] **End-to-end tests** with Playwright and axe in Chromium at phone and desktop sizes, against the production build, offline; a CI job runs them.
+- [x] **Service worker** for the shell and hashed assets (network first for pages, cache first for `/assets/`, never `/api/`), registered after load and idle.
+- [x] A finished report's request no longer shows as failed in the browser: the page read up to the result and cancelled the rest of the stream (`net::ERR_ABORTED` on the live site); it now reads the last bytes in the background.
+- [x] Search markers: round tap targets and 2 px of slack for Leaflet's pixel rounding, so fanned neighbours are 45.3 px apart (were 43.8 px, with overlapping square corners). Checked at 375, 768, 1440, and 1920 px and after zooming; the tile-failure warning at 768 and 1920 px too.
+- [x] Deploy notes: README's Deploy section covers Render (build, start, health check, Node version, environment, custom domains).
 
 ## Done (Dec 21)
 
@@ -168,4 +185,4 @@ These conflict with the no-accounts / no-database design or were superseded by w
 - [x] Flow is usable keyboard-only.
 - [x] Live at https://fixplease.work over HTTPS (with `www` and `http://` redirecting).
 - [ ] Verified on iOS Safari and Android Chrome.
-- [ ] No console errors in the demo flow on the live site.
+- [x] No console errors in the demo flow on the live site (two live reports on Dec 22, one on each host; Status block).
