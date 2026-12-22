@@ -289,6 +289,8 @@
 .rule {
   position: relative;
   display: grid;
+  /* A rule beside a taller one keeps its text right under its title instead of spreading out. */
+  align-content: start;
   gap: var(--space-2);
   padding-left: var(--space-8);
   counter-increment: rule;

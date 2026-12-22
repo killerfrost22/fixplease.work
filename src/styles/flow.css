@@ -556,6 +556,11 @@
 
 /* ---------------------------------------------------------------- note */
 
+/* Keeps a typed line near 70 characters on wide screens; the hint, chips, field, and counter share this edge. */
+.note-step {
+  max-width: 36rem;
+}
+
 .optional {
   margin-left: var(--space-2);
   color: var(--muted);
