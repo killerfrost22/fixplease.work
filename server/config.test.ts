@@ -13,6 +13,7 @@ test('defaults match .env.example when nothing is set', () => {
   assert.equal(config.host, '127.0.0.1');
   assert.equal(config.port, 8787);
   assert.equal(config.trustProxy, false);
+  assert.equal(config.clientIpHeader, null);
   assert.equal(config.researchRateLimit, 5);
   assert.equal(config.captchaSecret, null);
   assert.match(config.distDir.replaceAll('\\', '/'), /\/dist$/);
@@ -43,6 +44,11 @@ test('TRUST_PROXY: anything else is ignored with a warning, never trusted', () =
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /TRUST_PROXY/);
   }
+});
+
+test('on Render (RENDER=true), rate limits read the visitor address Cloudflare sets', () => {
+  assert.equal(load({ RENDER: 'true' }).config.clientIpHeader, 'cf-connecting-ip');
+  for (const raw of [undefined, '', 'false', '1']) assert.equal(load({ RENDER: raw }).config.clientIpHeader, null, `RENDER=${String(raw)}`);
 });
 
 test('RESEARCH_RATE_LIMIT must be a positive whole number', () => {

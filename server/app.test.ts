@@ -54,7 +54,7 @@ after(() => rmSync(distDir, { recursive: true, force: true }));
 
 function fakeDeps(overrides: Partial<AppDeps> = {}): AppDeps {
   return {
-    config: { trustProxy: false, researchRateLimit: 5, distDir },
+    config: { trustProxy: false, clientIpHeader: null, researchRateLimit: 5, distDir },
     captcha: {
       createChallenge: async () => ({ parameters: { algorithm: 'PBKDF2/SHA-256', nonce: 'n', salt: 's', cost: 1, keyLength: 32, keyPrefix: '00' }, signature: 'sig' }),
       verify: async (token) => token === 'good',
@@ -80,8 +80,11 @@ async function start(deps: AppDeps) {
   return base;
 }
 
-function investigate(base: string, init: { origin?: string | null; token?: string | null; body?: string } = {}) {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+function investigate(
+  base: string,
+  init: { origin?: string | null; token?: string | null; body?: string; headers?: Record<string, string> } = {},
+) {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...init.headers };
   const origin = init.origin === undefined ? base : init.origin;
   if (origin !== null) headers.Origin = origin;
   const token = init.token === undefined ? 'good' : init.token;
@@ -196,9 +199,31 @@ test('an unexpected failure is a plain 500 INTERNAL_ERROR without details', asyn
 });
 
 test(`the research limit returns RESEARCH_RATE_LIMITED after RESEARCH_RATE_LIMIT requests`, async () => {
-  const base = await start(fakeDeps({ config: { trustProxy: false, researchRateLimit: 3, distDir } }));
+  const base = await start(fakeDeps({ config: { trustProxy: false, clientIpHeader: null, researchRateLimit: 3, distDir } }));
   for (let i = 0; i < 3; i += 1) assert.equal((await investigate(base)).status, 200);
   await expectError(await investigate(base), 429, 'RESEARCH_RATE_LIMITED');
+});
+
+test('with a client-address header configured, each visitor gets their own limit and X-Forwarded-For is ignored', async () => {
+  const config = { trustProxy: false, clientIpHeader: 'cf-connecting-ip', researchRateLimit: 1, distDir };
+  const base = await start(fakeDeps({ config }));
+  const as = (headers: Record<string, string>) => investigate(base, { headers });
+  // Two visitors arriving over the same proxy connection.
+  assert.equal((await as({ 'CF-Connecting-IP': '203.0.113.7', 'X-Forwarded-For': '198.51.100.1' })).status, 200);
+  assert.equal((await as({ 'CF-Connecting-IP': '203.0.113.8' })).status, 200);
+  await expectError(await as({ 'CF-Connecting-IP': '203.0.113.7', 'X-Forwarded-For': '198.51.100.2' }), 429, 'RESEARCH_RATE_LIMITED');
+  // Addresses in one IPv6 /56 share a limit.
+  assert.equal((await as({ 'CF-Connecting-IP': '2001:db8:0:100::1' })).status, 200);
+  await expectError(await as({ 'CF-Connecting-IP': '2001:db8:0:1ff::2' }), 429, 'RESEARCH_RATE_LIMITED');
+  // A value that isn't an address falls back to the connection's address.
+  assert.equal((await as({ 'CF-Connecting-IP': 'hello' })).status, 200);
+  await expectError(await as({}), 429, 'RESEARCH_RATE_LIMITED');
+});
+
+test('without a client-address header configured, the header is ignored', async () => {
+  const base = await start(fakeDeps({ config: { trustProxy: false, clientIpHeader: null, researchRateLimit: 1, distDir } }));
+  assert.equal((await investigate(base, { headers: { 'CF-Connecting-IP': '203.0.113.7' } })).status, 200);
+  await expectError(await investigate(base, { headers: { 'CF-Connecting-IP': '203.0.113.8' } }), 429, 'RESEARCH_RATE_LIMITED');
 });
 
 test('location endpoints answer, cap search at 5 results, and rate limit at 30 per minute', async () => {
@@ -257,7 +282,9 @@ test('the built app is served: client routes get index.html uncached, hashed ass
 });
 
 test('without a build, non-API paths are not served', async () => {
-  const base = await start(fakeDeps({ config: { trustProxy: false, researchRateLimit: 5, distDir: join(distDir, 'nope') } }));
+  const base = await start(
+    fakeDeps({ config: { trustProxy: false, clientIpHeader: null, researchRateLimit: 5, distDir: join(distDir, 'nope') } }),
+  );
   assert.equal((await fetch(`${base}/tech`)).status, 404);
   await expectError(await fetch(`${base}/api/x`), 404, 'NOT_FOUND');
 });

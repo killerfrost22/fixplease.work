@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { extname, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import express, { type ErrorRequestHandler, type Express, type Request, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import {
   CAPTCHA_HEADER,
   INVESTIGATION_BODY_LIMIT_BYTES,
@@ -46,18 +47,28 @@ export interface AppDeps {
   geo: GeoDeps;
   research: ResearchDeps;
   captcha: Pick<Captcha, 'createChallenge' | 'verify'>;
-  config: Pick<ServerConfig, 'trustProxy' | 'researchRateLimit' | 'distDir'>;
+  config: Pick<ServerConfig, 'trustProxy' | 'clientIpHeader' | 'researchRateLimit' | 'distDir'>;
 }
 
 const MINUTE = 60_000;
 const SMALL_BODY_LIMIT = '16kb';
 
-function limiter(windowMs: number, limit: number, error: ApiError) {
+/**
+ * The visitor's address from `header` when it holds one, else `req.ip`. IPv6 addresses are grouped by /56, the
+ * library's default, so one connection can't rotate through its own block to get fresh limits.
+ */
+function clientKey(req: Request, header: string | null): string {
+  const forwarded = header ? req.get(header)?.trim() : undefined;
+  return ipKeyGenerator(forwarded && isIP(forwarded) ? forwarded : (req.ip ?? ''));
+}
+
+function limiter(windowMs: number, limit: number, error: ApiError, keyHeader: string | null) {
   return rateLimit({
     windowMs,
     limit,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
+    keyGenerator: (req) => clientKey(req, keyHeader),
     handler: (_req, res) => {
       res.status(error.status).json(error.toBody());
     },
@@ -222,6 +233,7 @@ export function createApp(deps: AppDeps): Express {
   });
 
   const rateLimited = new ApiError(429, 'Too many requests. Wait a minute and try again.', 'RATE_LIMITED');
+  const perMinute = (limit: number) => limiter(MINUTE, limit, rateLimited, config.clientIpHeader);
 
   app.post(
     '/api/investigate',
@@ -235,6 +247,7 @@ export function createApp(deps: AppDeps): Express {
       15 * MINUTE,
       config.researchRateLimit,
       new ApiError(429, "That's a lot of reports in a short time. Try again in 15 minutes.", 'RESEARCH_RATE_LIMITED'),
+      config.clientIpHeader,
     ),
     async (req, _res, next) => {
       const token = req.get(CAPTCHA_HEADER)?.trim();
@@ -271,11 +284,11 @@ export function createApp(deps: AppDeps): Express {
     res.json(health);
   });
 
-  app.get('/api/captcha/challenge', limiter(MINUTE, 20, rateLimited), async (_req, res) => {
+  app.get('/api/captcha/challenge', perMinute(20), async (_req, res) => {
     res.json(await captcha.createChallenge());
   });
 
-  app.get('/api/locations/search', limiter(MINUTE, 30, rateLimited), async (req, res) => {
+  app.get('/api/locations/search', perMinute(30), async (req, res) => {
     const query = parseSearchQuery(req.query);
     const pilot = pilotForHost(req.get('host'));
     await sendWhileConnected(res, async (signal) => {
@@ -285,12 +298,12 @@ export function createApp(deps: AppDeps): Express {
     });
   });
 
-  app.get('/api/locations/reverse', limiter(MINUTE, 30, rateLimited), async (req, res) => {
+  app.get('/api/locations/reverse', perMinute(30), async (req, res) => {
     const point = parseCoordinatesQuery(req.query);
     await sendWhileConnected(res, (signal) => geo.reversePlace(point, signal));
   });
 
-  app.get('/api/locations/context', limiter(MINUTE, 30, rateLimited), async (req, res) => {
+  app.get('/api/locations/context', perMinute(30), async (req, res) => {
     const point = parseCoordinatesQuery(req.query);
     await sendWhileConnected(res, (signal) => geo.getLocationContext(point, signal));
   });

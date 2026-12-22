@@ -5,6 +5,12 @@ export interface ServerConfig {
   port: number;
   /** Value for Express `trust proxy`: `false`, `true` (every hop), or a hop count. */
   trustProxy: boolean | number;
+  /**
+   * Request header that carries the visitor's address, for rate limits. On Render it's Cloudflare's
+   * `cf-connecting-ip`: every request reaches a Render service through Cloudflare, which sets the header and refuses a
+   * request that already carries one, so a visitor can't forge it. `null` keys limits on `req.ip` (see `trustProxy`).
+   */
+  clientIpHeader: string | null;
   /** Reports allowed per client address every 15 minutes. */
   researchRateLimit: number;
   /** Stable ALTCHA signing secret, or `null` for a random per-process one. */
@@ -56,6 +62,8 @@ export function loadConfig(
     host: env.HOST?.trim() || DEFAULT_HOST,
     port: parsePort(env.PORT, warn),
     trustProxy: parseTrustProxy(env.TRUST_PROXY, warn),
+    // Render sets RENDER=true on every service.
+    clientIpHeader: env.RENDER?.trim().toLowerCase() === 'true' ? 'cf-connecting-ip' : null,
     researchRateLimit: parsePositiveInt('RESEARCH_RATE_LIMIT', env.RESEARCH_RATE_LIMIT, DEFAULT_RESEARCH_RATE_LIMIT, warn),
     captchaSecret: captchaSecret === '' ? null : captchaSecret,
     distDir: DEFAULT_DIST_DIR,
