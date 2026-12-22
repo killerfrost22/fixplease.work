@@ -154,7 +154,8 @@ describe('Nominatim requests', () => {
     });
     await assert.rejects(geo.reversePlace(PIN), { code: 'GEOCODER_UNAVAILABLE' });
     const logged = warn.mock.calls.map((call) => String(call.arguments[0]));
-    assert.equal(logged.length, 2);
+    // One line per Nominatim failure, then one per fallback provider (Census search; TIGERweb and Census for the pin).
+    assert.equal(logged.filter((line) => line.startsWith('[geo] address lookup failed:')).length, 2);
     for (const line of logged) {
       assert.match(line, /answered HTTP 500/);
       assert.doesNotMatch(line, /Campus Drive|secret/);

@@ -41,7 +41,10 @@ import {
 
 export interface InvestigateOptions {
   signal?: AbortSignal;
-  /** Map facts for the pin. The pipeline waits at most ~4 s for it, then continues without (context: null). */
+  /**
+   * Map facts for the pin. The pipeline waits ~4 s, then aborts `signal`; a lookup that answers right away with the
+   * facts it has (marked partial) is used, otherwise the report continues without (context: null).
+   */
   getContext?: (point: Coordinates, signal?: AbortSignal) => Promise<LocationContext>;
   /** The pilot the report came from. Its partner gets the report, and no office research runs. */
   pilot?: Pilot | null;
@@ -67,6 +70,8 @@ export interface ResearchDeps {
 }
 
 export const CONTEXT_WAIT_MS = 4_000;
+/** After the wait ends, how long a lookup may take to hand over the facts it already has. */
+const CONTEXT_GRACE_MS = 250;
 export const BUDGET_MS = 45_000;
 const MAX_SEARCH_PAGES = 10;
 const MAX_NAMED_PAGES = 6;
@@ -98,7 +103,9 @@ async function waitForContext(
   const wait = AbortSignal.any([signal, AbortSignal.timeout(waitMs)]);
   if (wait.aborted) return null;
   // tsconfig targets ES2023, so no Promise.withResolvers.
-  const gaveUp = new Promise<null>((resolve) => wait.addEventListener('abort', () => resolve(null), { once: true }));
+  const gaveUp = new Promise<null>((resolve) =>
+    wait.addEventListener('abort', () => setTimeout(resolve, CONTEXT_GRACE_MS, null), { once: true }),
+  );
   return Promise.race([getContext(point, wait).catch(() => null), gaveUp]);
 }
 

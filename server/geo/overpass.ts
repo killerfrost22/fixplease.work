@@ -5,6 +5,7 @@ import {
   ProviderError,
   TtlCache,
   baseUrlFrom,
+  distanceToSegment,
   failureReason,
   fetchJson,
   makeProjector,
@@ -16,7 +17,14 @@ import {
 } from './support.js';
 
 const DEFAULT_URL = 'https://overpass-api.de/api/interpreter';
-const TIMEOUT_MS = 8_000;
+/**
+ * Lookups stop waiting for Overpass once TIGERweb has the road (see `context.ts`), so this limit no longer holds up
+ * the pin step. It decides how long a slow answer can still reach the cache (where the report sent after the pin
+ * step finds it) and when the 60 s backoff starts. 6 s is above the report's own 4 s wait and asks the overloaded
+ * public instance for less work than the old 8 s (`[timeout:6]` in the query). The trade: a 7.1 s answer (seen on
+ * Dec 22) no longer reaches the cache; TIGERweb's road covers that case.
+ */
+const TIMEOUT_MS = 6_000;
 const BACKOFF_MS = 60_000;
 const CACHE_TTL_MS = 15 * 60_000;
 const ROAD_RADIUS_M = 100;
@@ -65,18 +73,6 @@ const Body = z.object({
   elements: z.array(z.unknown()),
   remark: z.string().optional().catch(undefined),
 });
-
-function distanceToSegment(
-  p: { x: number; y: number },
-  a: { x: number; y: number },
-  b: { x: number; y: number },
-): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lengthSquared = dx * dx + dy * dy;
-  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared));
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
-}
 
 export function parseOverpass(body: unknown, point: Coordinates): OverpassFacts {
   const parsed = Body.safeParse(body);
@@ -174,7 +170,7 @@ export class OverpassClient {
       this.#cache.set(key, facts);
       return facts;
     } catch (error) {
-      // Only Overpass's own failures count: HTTP errors, a bad or cut-short answer, or our 8 s deadline above.
+      // Only Overpass's own failures count: HTTP errors, a bad or cut-short answer, or our 6 s deadline above.
       // Any abort of the signal passed in (a user leaving, a report's 4 s wait) is the caller's choice, not Overpass failing.
       if (!signal?.aborted) {
         this.#skipUntil = this.clock.now() + BACKOFF_MS;

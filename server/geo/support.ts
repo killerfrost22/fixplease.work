@@ -198,14 +198,28 @@ export function baseUrlFrom(value: string | undefined, fallback: string): string
   return (value?.trim() || fallback).replace(/\/+$/, '');
 }
 
+export interface PlanePoint {
+  x: number;
+  y: number;
+}
+
 /** Planar distance in meters; accurate to well under a meter at the ~100 m scale used here. */
-export function makeProjector(origin: Coordinates): (lat: number, lon: number) => { x: number; y: number } {
+export function makeProjector(origin: Coordinates): (lat: number, lon: number) => PlanePoint {
   const metersPerDegree = 111_320;
   const cosLat = Math.cos((origin.latitude * Math.PI) / 180);
   return (lat, lon) => ({
     x: (lon - origin.longitude) * metersPerDegree * cosLat,
     y: (lat - origin.latitude) * metersPerDegree,
   });
+}
+
+/** Distance from `p` to the segment `a`–`b`, in the projector's meters. */
+export function distanceToSegment(p: PlanePoint, a: PlanePoint, b: PlanePoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
 export function stringTag(value: unknown): string | null {

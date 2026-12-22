@@ -390,6 +390,18 @@ describe('investigate pipeline', () => {
     assert.ok(result.warnings.some((w) => w.startsWith("Map facts for this spot didn't load in time")));
   });
 
+  it('uses the facts a slow lookup hands over when the wait ends', async () => {
+    const h = harness({});
+    const handOver = (_point: unknown, signal?: AbortSignal) =>
+      new Promise<typeof context>((resolve) =>
+        signal?.addEventListener('abort', () => resolve({ ...context, partial: true }), { once: true }),
+      );
+    const result = await runInvestigation(request, { getContext: handOver }, { ...h.deps, contextWaitMs: 30 });
+    assert.deepEqual(result.context, { ...context, partial: true });
+    assert.ok(result.warnings.some((w) => w.startsWith("Some map facts didn't load")));
+    assert.ok(!result.warnings.some((w) => w.startsWith("Map facts for this spot didn't load in time")));
+  });
+
   it('warns about partial map facts and about a daytime streetlight photo without an outage note', async () => {
     const h = harness({
       format: [
