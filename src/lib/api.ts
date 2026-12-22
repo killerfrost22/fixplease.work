@@ -97,6 +97,25 @@ interface ServerEvent {
   data: string;
 }
 
+/** How long a stream may take to end once its caller has what it needs. */
+const STREAM_END_GRACE_MS = 5_000;
+
+/**
+ * Reads what is left of `reader`, then lets it go; cancels it if it hasn't ended within STREAM_END_GRACE_MS. Never
+ * rejects. The server ends the stream right after its result or error event, so this is usually a read or two;
+ * cancelling instead would show a finished report's request as failed in the browser.
+ */
+async function finish(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  const timer = setTimeout(() => void reader.cancel().catch(() => undefined), STREAM_END_GRACE_MS);
+  try {
+    while (!(await reader.read()).done);
+  } catch {
+    // Cancelled, aborted, or the connection dropped: nothing more to read either way.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Server-Sent Events from `body`, each as soon as its blank line arrives. Chunks may split lines, events, `\r\n`
  * pairs, and UTF-8 characters anywhere. An event the stream ends in the middle of is dropped, as the spec says.
@@ -141,8 +160,8 @@ async function* readEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal
       if (done) return;
     }
   } finally {
-    // Stops the download when the caller stops early (a result arrived) or fails.
-    void reader.cancel().catch(() => undefined);
+    // The caller stops at the result or error event; the page moves on while the last bytes arrive.
+    void finish(reader);
   }
 }
 

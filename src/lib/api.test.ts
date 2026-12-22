@@ -251,6 +251,27 @@ describe('requestInvestigation event stream', () => {
     await assert.rejects(failing, isCode('NETWORK_ERROR', 0));
   });
 
+  test('returns the result as soon as it arrives, then reads the rest of the stream, or cancels one that never ends', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    for (const ends of [true, false]) {
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c), cancel: () => void (cancelled = true) });
+      serve(() => new Response(body, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } }));
+      const pending = requestInvestigation(request, undefined, { solveCaptcha });
+      controller.enqueue(encoder.encode(`event: result\ndata: ${JSON.stringify(report)}\n\n`));
+      // Resolves while the stream is still open: the page never waits for the end.
+      assert.deepEqual(await pending, report);
+      if (ends) controller.close();
+      await settle();
+      t.mock.timers.tick(5_000);
+      await settle();
+      // Cancelling a finished report's request would show it as failed in the browser.
+      assert.equal(cancelled, !ends, ends ? 'a stream that ends is read to its end' : 'a stream that never ends is cancelled');
+    }
+  });
+
   test('cancelling mid-stream is ABORTED and stops progress', async () => {
     const sse = stream();
     serve((call) => {
