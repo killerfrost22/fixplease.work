@@ -11,9 +11,11 @@ export function hostOf(url: string): string | null {
 const stripWww = (host: string) => host.replace(/^www\./, '');
 
 /** Google's grounding citations point at this redirector, not at the page itself. */
+export const SEARCH_REDIRECT_HOST = 'vertexaisearch.cloud.google.com';
+
 export function isSearchRedirect(url: string): boolean {
   const host = hostOf(url);
-  return host === 'vertexaisearch.cloud.google.com' && /^\/grounding-api-redirect\//.test(new URL(url).pathname);
+  return host === SEARCH_REDIRECT_HOST && /^\/grounding-api-redirect\//.test(new URL(url).pathname);
 }
 
 const US_LOCAL_GOV = /(^|\.)(?:ci|co|city|cty|county|town|twp|vil|village|cog|dst)\.[a-z0-9-]+\.[a-z]{2}\.us$/;

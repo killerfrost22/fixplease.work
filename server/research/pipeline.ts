@@ -2,6 +2,7 @@ import type {
   Coordinates,
   Investigation,
   InvestigationRequest,
+  IssueKind,
   LocationContext,
   PublishedContact,
   ReportProgress,
@@ -21,8 +22,28 @@ import {
   type CallOptions,
   type GroundedOutput,
 } from './gemini.js';
-import { formatInput, formatInstruction, pilotInput, pilotInstruction, researchInput, researchInstruction } from './prompt.js';
-import { hostOf, isSearchRedirect, modelNamedHostAllowed, trustedCampusHost, type UrlRuleContext } from './provenance.js';
+import {
+  formatInput,
+  formatInstruction,
+  pilotInput,
+  pilotInstruction,
+  researchInput,
+  researchInstruction,
+  secondLookInput,
+  secondLookInstruction,
+} from './prompt.js';
+import {
+  emailDomain,
+  hostOf,
+  isOfficialHost,
+  isOfficialPageHost,
+  isSearchRedirect,
+  modelNamedHostAllowed,
+  sameOfficeDomain,
+  SEARCH_REDIRECT_HOST,
+  trustedCampusHost,
+  type UrlRuleContext,
+} from './provenance.js';
 import { draftJsonSchema, parseDraftValue, parsePilotDraftValue, pilotDraftJsonSchema, type Draft, type PilotDraft } from './schema.js';
 import { scrubFreeText, type VerifiedValues } from './scrub.js';
 import {
@@ -30,6 +51,7 @@ import {
   findPage,
   findRepairInbox,
   loadPages,
+  namesOffice,
   quoteOnPage,
   urlKey,
   verifyEmail,
@@ -76,6 +98,13 @@ export const BUDGET_MS = 45_000;
 const MAX_SEARCH_PAGES = 10;
 const MAX_NAMED_PAGES = 6;
 const MAX_SOURCES = 8;
+/**
+ * The second look starts only with this much of the budget left: one grounded call and its page loads (up to 6 s).
+ * Live on Dec 22, case D reports reached it after 15–19 s, and it took 4–8 s.
+ */
+const SECOND_LOOK_MIN_MS = 15_000;
+/** The second look stops this long before the budget ends, so a slow one still leaves time to answer with what we have. */
+const SECOND_LOOK_RESERVE_MS = 1_000;
 
 const WARN_BEST_MATCH =
   "Best match. Worth a quick check: we couldn't find a sentence on an official page that proves this office covers this exact spot.";
@@ -85,7 +114,13 @@ const WARN_NO_CONTEXT_PHOTO =
   "Map facts for this spot didn't load in time, so this answer is based on the photo, the address, and your note.";
 const WARN_NO_CONTEXT_NOTE = "Map facts for this spot didn't load in time, so this answer is based on the address and your note.";
 const WARN_PARTIAL_CONTEXT =
-  "Some map facts didn't load, so this answer may be missing road, campus, or municipal-boundary details.";
+  "Some map facts didn't load, so this answer may be missing details such as the road, campus, street lights, or city limits.";
+/** The office's own site, named as plain text (never a link) only when it answered our server with a refusal. */
+const warnOtherSite = (host: string | null) =>
+  host
+    ? `The office's own website, ${host}, turned our server away, so this answer comes from another official site that names the office. Check ${host} yourself before you send.`
+    : "The official pages we first found for this office didn't load, so this answer comes from another official site that names the office. Check the office's own website before you send.";
+const NOTE_OTHER_SITE = 'Another official site that names this office.';
 const REASON_UNIDENTIFIED =
   "We couldn't identify the office that maintains this exact spot, so we're not naming one. The map facts show the municipality, county, and road we found.";
 // Used when the model's own wording had to be removed because it carried unverified contacts or links.
@@ -117,6 +152,15 @@ const known = (value: string | null | undefined): string | null => {
 
 function urlsInText(text: string): string[] {
   return [...new Set([...text.matchAll(/https?:\/\/[^\s<>"'`)\]|]+/g)].map((match) => match[0].replace(/[.,;:!?]+$/, '')))];
+}
+
+/**
+ * Google's suggestion snippets from both grounded calls, each kept whole and unchanged, one after the other: the same
+ * way `readInteraction` joins the snippets of several searches in one call.
+ */
+function joinSuggestions(...snippets: Array<string | null | undefined>): string | null {
+  const kept = [...new Set(snippets.filter((snippet): snippet is string => !!snippet))];
+  return kept.length ? kept.join('\n') : null;
 }
 
 function parseJson<T>(text: string, parse: (value: unknown) => T | null): T {
@@ -189,6 +233,7 @@ async function investigateWithin(
   model: string,
 ): Promise<Investigation> {
   const { signal } = call;
+  const started = performance.now();
   let mark = Date.now();
   const phase = (name: string) => {
     const now = Date.now();
@@ -247,12 +292,14 @@ async function investigateWithin(
     ),
     campusHost,
   };
+  const refused = new Map<string, string>();
   const loadOptions: LoadOptions = {
     resolve: deps.resolve,
     transport: deps.pageTransport,
     signal,
     campusHost,
     timeoutMs: deps.pageTimeoutMs,
+    refused,
   };
   const attempted = new Set<string>();
   const namedRequests = (urls: string[]): PageRequest[] => {
@@ -338,11 +385,39 @@ async function investigateWithin(
   progress({ step: 'check', state: 'done', pages: { opened, loaded: pages.length } });
 
   // Search pages always count; a model-named page counts only if where it actually landed passes the URL rules.
-  const kept = pages.filter((page) => page.searchReturned || modelNamedHostAllowed(page.host, rules));
+  const checked = pages.filter((page) => page.searchReturned || modelNamedHostAllowed(page.host, rules));
+
+  // ---- second look: the draft names an office, but none of the official pages behind it loaded (its site turned the
+  // server away, timed out, or the URLs were made up). If enough budget is left, one more grounded call looks for the
+  // office on other official sites; only pages there that load and name it can stand behind it.
+  const draftOrganization = known(draft.organization);
+  const timeLeft = deps.budgetMs - (performance.now() - started);
+  let look: SecondLook | null = null;
+  if (draftOrganization && !checked.some((page) => page.official) && timeLeft >= SECOND_LOOK_MIN_MS) {
+    progress({ step: 'second-look', state: 'start' });
+    look = await secondLook(
+      { organization: draftOrganization, department: known(draft.department), problem: draft.issue.kind },
+      request,
+      context,
+      { refusedHosts: [...new Set(refused.values())], attempted },
+      loadOptions,
+      call,
+      model,
+      // AbortSignal.timeout takes whole milliseconds only.
+      Math.floor(timeLeft - SECOND_LOOK_RESERVE_MS),
+    );
+    progress({ step: 'second-look', state: 'done', pages: { opened: look?.opened ?? 0, loaded: look?.loaded ?? 0 } });
+    phase('second look');
+  }
+  const otherSites = look?.pages ?? [];
+  const kept = [...checked, ...otherSites];
   const official = kept.filter((page) => page.official);
 
   // ---- responsibility. Naming an office needs at least one loaded official page behind it; otherwise say we don't know.
-  const organization = official.length > 0 ? known(draft.organization) : null;
+  const organization = official.length > 0 ? draftOrganization : null;
+  // The second look isn't asked for a quote: its job is finding the office named, and a sentence that merely names it
+  // (a press release, a directory line) must not read as proof. Research's own quote still counts when it is word
+  // for word on a page the second look loaded.
   const quote = known(draft.coverageQuote);
   let evidence: Investigation['responsibility']['evidence'] = null;
   let evidencePage: LoadedPage | undefined;
@@ -359,11 +434,22 @@ async function investigateWithin(
   let email: PublishedContact | null = null;
   let phone: PublishedContact | null = null;
   if (organization) {
-    email = verifyEmail(known(draft.email), findPage(kept, refs.email), official);
-    phone = verifyPhone(known(draft.phone), findPage(kept, refs.phone), official);
+    // The second look was asked for this office's address on the pages it found, so its answer goes first.
+    email =
+      verifyEmail(look?.email ?? null, undefined, official) ?? verifyEmail(known(draft.email), findPage(kept, refs.email), official);
+    // Another site's own address is that site's, not this office's: a town's page that names the county's roads
+    // office still prints the town's own public works inbox.
+    const listed = email;
+    if (listed && otherSites.some((page) => page.url === listed.sourceUrl && sameOfficeDomain(emailDomain(listed.value), page.host))) {
+      email = null;
+    }
+    // A phone number carries no domain, so on another site's page nothing ties it to this office (a second look on
+    // Dec 22 showed a neighboring town's public works line). Phones come only from the pages research found.
+    phone = verifyPhone(known(draft.phone), findPage(checked, refs.phone), checked.filter((page) => page.official));
     if (!email) {
+      // A fallback inbox must be on the office's own domain, which another site's page is not.
       const officeHosts = [evidencePage, reportingPage, websitePage]
-        .filter((page): page is LoadedPage => page?.official === true)
+        .filter((page): page is LoadedPage => page?.official === true && !otherSites.includes(page))
         .map((page) => page.host);
       const preferred = [evidencePage, reportingPage, websitePage].filter((page): page is LoadedPage => !!page);
       email = findRepairInbox([...new Set([...preferred, ...official])], officeHosts);
@@ -383,6 +469,7 @@ async function investigateWithin(
   note(emailPage, 'Lists the email address.');
   note(phonePage, 'Lists the phone number.');
   if (websitePage?.official) note(websitePage, "The office's own website.");
+  for (const page of otherSites) note(page, NOTE_OTHER_SITE);
   const listed = draftSourceUrls.flatMap((url) => findPage(kept, url) ?? []);
   const contactPages = [emailPage, phonePage].filter((page): page is LoadedPage => !!page);
   const ordered = [
@@ -412,6 +499,14 @@ async function investigateWithin(
   // ---- warnings
   const warnings: string[] = [];
   if (organization && !evidence) warnings.push(WARN_BEST_MATCH);
+  if (organization && otherSites.length > 0) {
+    // Named only when a page the draft cites for this office was refused by an official host: then it is the office's
+    // site, as far as research could tell, and it really did turn us away.
+    const refusedHost = [refs.website, refs.coverage, refs.reporting, refs.email, refs.phone, ...draftSourceUrls]
+      .map((url) => (url ? refused.get(urlKey(url) ?? url) : undefined))
+      .find((host): host is string => host !== undefined && isOfficialHost(host));
+    warnings.push(warnOtherSite(refusedHost?.replace(/^www\./, '') ?? null));
+  }
   if (lightLooksOn(draft, hasPhoto)) warnings.push(WARN_DAYTIME);
   if (!context) warnings.push(hasPhoto ? WARN_NO_CONTEXT_PHOTO : WARN_NO_CONTEXT_NOTE);
   else if (context.partial) warnings.push(WARN_PARTIAL_CONTEXT);
@@ -452,9 +547,93 @@ async function investigateWithin(
         },
     sources,
     warnings,
-    searchSuggestionsHtml: grounded.searchSuggestionsHtml,
+    searchSuggestionsHtml: joinSuggestions(grounded.searchSuggestionsHtml, look?.searchSuggestionsHtml),
     context,
     generatedAt: deps.now().toISOString(),
+  };
+}
+
+/** What the second look found. Only `pages` were checked by the server; the cited values are claims still to verify. */
+interface SecondLook {
+  /** Official pages on other sites that loaded during this report and name the office. */
+  pages: LoadedPage[];
+  /** Pages the server tried to open in this step, and how many loaded (naming the office or not). */
+  opened: number;
+  loaded: number;
+  /** The address the model gave. Unchecked. */
+  email: string | null;
+  searchSuggestionsHtml: string | null;
+}
+
+/**
+ * One grounded call for pages on other official sites (a state directory or manual, a state agency, a regional
+ * council) that name the office, after none of the office's own pages loaded. The server contacts only official hosts
+ * and Google's redirector, redirects included, since a page anywhere else can't count. Pages already tried and every
+ * site that turned the server away (with its subdomains) are never asked again, so a refusal is respected, never
+ * worked around through a redirect, a copy on another host, a cache, or an archive. Null when the call fails or runs
+ * out of time; the report then stands as it was.
+ */
+async function secondLook(
+  office: { organization: string; department: string | null; problem: IssueKind },
+  request: InvestigationRequest,
+  context: LocationContext | null,
+  skip: { refusedHosts: string[]; attempted: Set<string> },
+  loadOptions: LoadOptions,
+  call: CallOptions,
+  model: string,
+  timeoutMs: number,
+): Promise<SecondLook | null> {
+  const signal = AbortSignal.any([call.signal, AbortSignal.timeout(timeoutMs)]);
+  let grounded: GroundedOutput;
+  try {
+    grounded = readInteraction(
+      await createInteraction(
+        {
+          model,
+          system_instruction: secondLookInstruction(),
+          input: secondLookInput(office, request, context, skip.refusedHosts),
+          tools: [{ type: 'google_search' }],
+          generation_config: { thinking_level: 'low' },
+        },
+        { ...call, signal },
+      ),
+    );
+  } catch (error) {
+    call.signal.throwIfAborted();
+    // A recitation block, quota, or the time running out: the report already has an honest answer without it.
+    console.warn(`[research] second look failed: ${error instanceof ApiError ? error.code : error instanceof Error ? error.name : 'unknown error'}`);
+    return null;
+  }
+
+  const welcome = (host: string) =>
+    isOfficialPageHost(host, loadOptions.campusHost) && !skip.refusedHosts.some((refused) => sameOfficeDomain(host, refused));
+  const requests: PageRequest[] = [];
+  let named = 0;
+  // Pages come from Google's citations; a URL the model writes anyway is opened only on a welcome official host.
+  const add = (url: string, search: { title: string | null } | null) => {
+    const key = urlKey(url);
+    const host = hostOf(url);
+    if (!key || !host || skip.attempted.has(key) || !(isSearchRedirect(url) || welcome(host))) return;
+    if (!search && named >= MAX_NAMED_PAGES) return;
+    if (!search) named += 1;
+    skip.attempted.add(key);
+    requests.push({ url, searchReturned: search !== null, searchTitle: search?.title ?? null });
+  };
+  for (const source of grounded.searchSources.slice(0, MAX_SEARCH_PAGES)) add(source.url, { title: source.title });
+  for (const url of [...urlsInText(grounded.text), ...grounded.modelNamedUrls]) add(url, null);
+  const loaded = await loadPages(requests, {
+    ...loadOptions,
+    signal,
+    allowHost: (host) => host === SEARCH_REDIRECT_HOST || welcome(host),
+  });
+
+  return {
+    pages: loaded.filter((page) => page.official && namesOffice(office, page)),
+    opened: requests.length,
+    loaded: loaded.length,
+    // "EMAIL: address", Markdown bold around the label ignored. Which page prints it is checked, not asked.
+    email: known(grounded.text.match(/^[*_ \t]*EMAIL[*_ \t]*:[*_ \t]*(.*)$/im)?.[1]),
+    searchSuggestionsHtml: grounded.searchSuggestionsHtml,
   };
 }
 

@@ -1,5 +1,5 @@
 import type { PublishedContact } from '../../shared/types.js';
-import { fetchPage, type FetchedPage, type PageTransport, type Resolver } from './fetch-page.js';
+import { fetchPage, PageLoadError, type FetchedPage, type PageTransport, type Resolver } from './fetch-page.js';
 import { normalizeForMatch } from './html.js';
 import {
   emailDomain,
@@ -34,6 +34,13 @@ export interface LoadOptions {
   signal: AbortSignal;
   campusHost: string | null;
   timeoutMs?: number;
+  /**
+   * Filled with every requested URL (by `urlKey`) whose site turned the server away with HTTP 401, 403, or 429,
+   * mapped to the host that answered, so the report can say so.
+   */
+  refused?: Map<string, string>;
+  /** Checked before every request, redirects included: a host it rejects is never contacted. */
+  allowHost?: (host: string) => boolean;
 }
 
 export interface PageRequest {
@@ -62,6 +69,7 @@ export async function loadPages(requests: PageRequest[], options: LoadOptions): 
         transport: options.transport,
         signal: options.signal,
         timeoutMs: options.timeoutMs,
+        allowHost: options.allowHost,
       });
       const host = hostOf(page.url) ?? '';
       const contactText = `${page.text}\n${page.linkedContacts.join('\n')}`;
@@ -77,8 +85,17 @@ export async function loadPages(requests: PageRequest[], options: LoadOptions): 
       };
     }),
   );
+  settled.forEach((result, index) => {
+    const answer = result.status === 'rejected' && result.reason instanceof PageLoadError ? result.reason.answer : null;
+    if (answer && REFUSED_STATUSES[answer.status] === true) {
+      options.refused?.set(urlKey(requests[index].url) ?? requests[index].url, answer.host);
+    }
+  });
   return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
 }
+
+/** Answers that mean the site turned the server away, not that the page is missing or broken. */
+const REFUSED_STATUSES: Record<number, true> = { 401: true, 403: true, 429: true };
 
 export function findPage(pages: LoadedPage[], url: string | null): LoadedPage | undefined {
   const key = url ? urlKey(url) : null;
@@ -98,6 +115,52 @@ export function quoteOnPage(quote: string, page: LoadedPage): boolean {
   const needle = normalizeForMatch(cleanQuote(quote));
   if (needle.split(' ').length < MIN_QUOTE_WORDS) return false;
   return page.normalizedText.includes(needle);
+}
+
+/** Small words that don't tell one office from another. */
+const NAME_STOP_WORDS: Record<string, true> = Object.fromEntries(
+  ['a', 'an', 'and', 'at', 'for', 'in', 'of', 'on', 'the', 'to'].map((word) => [word, true]),
+);
+/** Where the office part of a name starts: "Prince George's County | Department of Public Works and Transportation". */
+const OFFICE_WORDS: Record<string, true> = Object.fromEntries(
+  ['department', 'office', 'division', 'bureau', 'administration', 'agency', 'authority', 'commission', 'board', 'directorate', 'ministry'].map(
+    (word) => [word, true],
+  ),
+);
+
+/** Words of already-normalized text for name matching: possessives folded (George's = Georges), "&" and small words dropped. */
+function nameWords(normalized: string): string[] {
+  return normalized
+    .replace(/'/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '' && NAME_STOP_WORDS[word] !== true)
+    .map((word) => (word === 'dept' ? 'department' : word));
+}
+
+const wordsOfName = (name: string) => nameWords(normalizeForMatch(name.replace(/\([^()]{0,200}\)/g, ' ')));
+
+/**
+ * True when a loaded page names this office. The name's office part, from its first office word ("Department",
+ * "Office", ...) to the end, must appear on the page as one run of words, and its jurisdiction (the words before)
+ * anywhere on the page, title included. Case, punctuation, "&" for "and", possessives, small words like "of", and a
+ * parenthetical abbreviation are ignored. So the Maryland Manual's "PRINCE GEORGE'S COUNTY, MARYLAND ... DEPARTMENT OF
+ * PUBLIC WORKS & TRANSPORTATION" names "Prince George's County Department of Public Works and Transportation (DPW&T)".
+ * A name that doesn't say whose office it is ("Department of Public Works") names nothing; a name without a
+ * two-word office part ("State Highway Administration", "Facilities Management") must appear whole. When the
+ * organization is a whole government ("Prince George's County") and a department is given, the two are checked as
+ * one name, so the department is the office part: plenty of pages mention a county without naming any of its offices.
+ */
+export function namesOffice(office: { organization: string; department: string | null }, page: LoadedPage): boolean {
+  const organization = wordsOfName(office.organization);
+  const department = office.department ? wordsOfName(office.department) : [];
+  const words =
+    department.length && !organization.some((word) => OFFICE_WORDS[word] === true) ? [...organization, ...department] : organization;
+  const start = words.findIndex((word) => OFFICE_WORDS[word] === true);
+  if (words.length < 2 || start === 0) return false;
+  const run = start > 0 && words.length - start >= 2 ? words.slice(start) : words;
+  const pageWords = nameWords(`${page.title ? normalizeForMatch(page.title) : ''} ${page.normalizedText}`);
+  const present = new Set(pageWords);
+  return words.every((word) => present.has(word)) && ` ${pageWords.join(' ')} `.includes(` ${run.join(' ')} `);
 }
 
 /** Pages to check in order: the one the model cited first, then every other page, without repeats. */

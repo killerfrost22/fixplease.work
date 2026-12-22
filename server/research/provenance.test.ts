@@ -14,6 +14,7 @@ import {
   sameOfficeDomain,
   trustedCampusHost,
 } from './provenance.js';
+import { namesOffice, type LoadedPage } from './verify.js';
 
 describe('isOfficialHost', () => {
   it('counts government, university, military, and U.S. state/locality domains', () => {
@@ -131,9 +132,10 @@ describe('scanning hostile page text', () => {
     htmlToPage('<!--'.repeat(512 * 1024));
     htmlToPage('<a'.repeat(1024 * 1024));
     htmlToPage(`<script>${'<'.repeat(2 * 1024 * 1024)}`);
+    htmlToPage('<head>'.repeat(340 * 1024));
     htmlToPage(letters);
     const elapsed = performance.now() - started;
-    // About 0.5 s for all seven on a laptop and 1.5 s on a shared CI runner. A pattern that rescans the page from
+    // About 0.5 s for all eight on a laptop and 1.5 s on a shared CI runner. A pattern that rescans the page from
     // every position takes minutes, so this limit catches that without failing on a slow machine.
     assert.ok(elapsed < 10_000, `took ${Math.round(elapsed)} ms`);
   });
@@ -145,6 +147,20 @@ describe('scanning hostile page text', () => {
     );
     assert.equal(page.title, 'Roads & Streets');
     assert.equal(page.text, 'Call 311\na < b');
+  });
+
+  it('reads a page whose <head> is never closed, as a browser does', () => {
+    // The Maryland Manual's shape on Dec 22, 2026: no </head> and no <body>. This read as an empty page.
+    const page = htmlToPage(
+      '<html>\n<head><title>Prince George&#39;s County</title>\n<script src="/mmheader.js"></script>\n' +
+        '<h1>PRINCE GEORGE&#39;S COUNTY</h1>\nDirector (301) 883-5600<br>',
+    );
+    assert.equal(page.title, "Prince George's County");
+    assert.match(page.text, /PRINCE GEORGE'S COUNTY\nDirector \(301\) 883-5600$/);
+    assert.doesNotMatch(page.text, /mmheader/);
+    // Nor does a </header> later on count as its end.
+    const withHeader = htmlToPage('<head><title>Roads</title><h1>Call 311</h1><header>Menu</header><p>Report a pothole</p>');
+    assert.equal(withHeader.text, 'Roads\nCall 311\nMenu\nReport a pothole');
   });
 
   it('drops markup that a site puts inside its title', () => {
@@ -164,6 +180,59 @@ describe('matching helpers', () => {
       normalizeForMatch('The\u00a0County\u2019s  Depart\u00admen\u00adt maintains \u201cRoute\u00a01\u201d \u2014 not\nthe CITY'),
       normalizeForMatch("the county's department maintains \"route 1\" - not the city"),
     );
+  });
+
+  it('accepts a page as naming an office only when it names that office, not just its words', () => {
+    const pageOf = (html: string): LoadedPage => {
+      const { title, text, linkedContacts } = htmlToPage(html);
+      return {
+        requestedUrl: 'https://msa.maryland.gov/pge.html',
+        url: 'https://msa.maryland.gov/pge.html',
+        title,
+        text,
+        linkedContacts,
+        searchReturned: false,
+        searchTitle: null,
+        official: true,
+        host: 'msa.maryland.gov',
+        normalizedText: normalizeForMatch(text),
+        emails: [],
+        phones: new Set(),
+      };
+    };
+    // The jurisdiction is only in the title and the office far below it, with "&" for "and", as on the Maryland Manual.
+    const manual = pageOf(
+      '<html><head><title>Prince George&#39;s County, Maryland - Government</title>\n<h2>EXECUTIVE BRANCH</h2>' +
+        '<p>DEPARTMENT OF PARKS &amp; RECREATION</p><p>DEPARTMENT OF PUBLIC WORKS &amp; TRANSPORTATION<br>' +
+        'Director (301) 883-5600</p><ul>OFFICE OF HIGHWAY MAINTENANCE</ul>',
+    );
+    const names = (organization: string, department: string | null = null, page = manual) =>
+      namesOffice({ organization, department }, page);
+    for (const name of [
+      "Prince George's County Department of Public Works and Transportation",
+      'Prince Georges County Dept. of Public Works & Transportation (DPW&T)',
+      "Prince George\u2019s County Office of Highway Maintenance",
+    ]) {
+      assert.equal(names(name), true, name);
+    }
+    // When the organization already names an office, only it is checked, as for any report's division.
+    assert.equal(names("Prince George's County Department of Public Works and Transportation", 'Office of Highway Maintenance'), true);
+    // A whole government with a department: the page must name that department of it, not just the county.
+    assert.equal(names("Prince George's County", 'Department of Public Works & Transportation'), true);
+    assert.equal(names("Prince George's County", 'Department of Transportation'), false);
+    for (const name of [
+      'Montgomery County Department of Public Works and Transportation', // another county
+      "Prince George's County Department of Transportation", // every word is there, but not as this office's name
+      "Prince George's County Department of Parks and Transportation",
+      'Department of Public Works and Transportation', // whose?
+      "Prince George's County DPW&T", // abbreviation only
+    ]) {
+      assert.equal(names(name), false, name);
+    }
+    // Without a two-word office part, the whole name must appear as one run.
+    const sha = pageOf('<title>Maryland roads</title><p>The State Highway Administration maintains numbered routes.</p>');
+    assert.equal(names('State Highway Administration', null, sha), true);
+    assert.equal(names('Maryland State Highway Administration', null, sha), false);
   });
 
   it('compares phone numbers by digits and shows them rebuilt from digits', () => {

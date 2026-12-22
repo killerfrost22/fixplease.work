@@ -20,6 +20,8 @@ export interface FetchPageOptions {
   transport: PageTransport;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Checked before every request, redirects included: a host it rejects is never contacted. */
+  allowHost?: (hostname: string) => boolean;
 }
 
 export interface FetchedPage {
@@ -39,9 +41,13 @@ export const MAX_REDIRECTS = 5;
 const USER_AGENT = 'FixPlease/1.0 (+https://fixplease.work; source check)';
 
 export class PageLoadError extends Error {
-  constructor(reason: string) {
+  /** Set when a server answered with an HTTP error: its status, and the host that sent it (after redirects). */
+  readonly answer: { status: number; host: string } | null;
+
+  constructor(reason: string, answer: { status: number; host: string } | null = null) {
     super(reason);
     this.name = 'PageLoadError';
+    this.answer = answer;
   }
 }
 
@@ -289,6 +295,7 @@ export async function fetchPage(rawUrl: string, options: FetchPageOptions): Prom
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   let url = assertFetchableUrl(rawUrl);
   for (let hop = 0; ; hop += 1) {
+    if (options.allowHost && !options.allowHost(url.hostname)) throw new PageLoadError('host not allowed');
     await resolvePublicAddresses(url.hostname, options.resolve);
     let response: Response;
     try {
@@ -311,7 +318,7 @@ export async function fetchPage(rawUrl: string, options: FetchPageOptions): Prom
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      throw new PageLoadError(`status ${response.status}`);
+      throw new PageLoadError(`status ${response.status}`, { status: response.status, host: url.hostname });
     }
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     const isHtml = contentType.startsWith('text/html');

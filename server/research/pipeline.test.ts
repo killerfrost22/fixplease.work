@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import type { InvestigationRequest, LocationContext } from '../../shared/types.js';
+import type { InvestigationRequest, LocationContext, ReportProgress } from '../../shared/types.js';
 import { ApiError } from '../errors.js';
 import type { PageTransport, Resolver } from './fetch-page.js';
 import { GEMINI_ENDPOINT } from './gemini.js';
@@ -593,6 +593,234 @@ describe('investigate pipeline', () => {
       { code: 'RESEARCH_FAILED' },
     );
     assert.ok(Date.now() - started < 2_000);
+  });
+});
+
+describe('second look when the office’s own site turns the server away', () => {
+  // The shape of case D in the model benchmark: research names Prince George's County DPW&T from its own site, which
+  // answers every server request with 403, and the Maryland Manual names the department on another official site.
+  const PG_DPWT = "Prince George's County Department of Public Works and Transportation";
+  const COUNTY_HOME = 'https://www.princegeorgescountymd.gov/departments-offices/public-works-transportation';
+  const COUNTY_PAGE = `${COUNTY_HOME}/about-dpwt/office-highway-maintenance`;
+  const COUNTY_OTHER = 'https://www.princegeorgescountymd.gov/1002/Public-Works-Transportation';
+  const MIRROR = 'https://md-princegeorgescounty.civicplus.com/1002/Public-Works-Transportation';
+  const MANUAL = 'https://msa.maryland.gov/msa/mdmanual/36loc/pg/html/pge.html';
+  const MDOT = 'https://www.mdot.maryland.gov/tso/pages/Index.aspx?PageId=10';
+  const TOWN = 'https://www.capitolheightsmd.gov/2171/Public-Works';
+  // Google's citation links, which the server follows to the page.
+  const cites = (target: string) => `https://vertexaisearch.cloud.google.com/grounding-api-redirect/${encodeURIComponent(target)}`;
+  const MANUAL_QUOTE =
+    "The Department of Public Works and Transportation is responsible for the County's public facilities, its roads, and transportation.";
+  const LOOK_SUGGESTIONS =
+    '<div class="container"><a class="chip" href="https://www.google.com/search?q=pg+county+dpwt">pg county dpwt</a></div>';
+  const BLOCKED_WARNING =
+    "The office's own website, princegeorgescountymd.gov, turned our server away, so this answer comes from another official site that names the office. Check princegeorgescountymd.gov yourself before you send.";
+
+  // The Manual never closes <head>, lists people beside their offices, and links the county's site on another host.
+  const manualHtml = `<html><head><title>Prince George&#39;s County, Maryland - Government, Executive Branch</title>
+<script type="text/javascript" src="/msa/mdmanual/egov/js/mmheader.js"></script>
+<h1>PRINCE GEORGE&#39;S COUNTY, MARYLAND</h1>
+<a href="/msa/mdmanual/36loc/pg/html/functions/pgpublicworks.html#pwdept">DEPARTMENT OF PUBLIC WORKS &amp; TRANSPORTATION</a><br>
+Jane Q. Roe, <i>Director</i> (301) 883-5600; fax: (301) 883-5709<br>
+e-mail: <a href="mailto:dpwt-od@co.pg.md.us">dpwt-od@co.pg.md.us</a><br>
+web: <a href="${MIRROR}">${MIRROR}</a>
+<p>John Doe, <i>Deputy Director</i> (301) 883-5609; e-mail: <a href="mailto:jdoe@co.pg.md.us">jdoe@co.pg.md.us</a><br>
+<ul>OFFICE OF HIGHWAY MAINTENANCE</ul>
+<p>${MANUAL_QUOTE}</p>`;
+
+  const countyDraft = draft({
+    organization: PG_DPWT,
+    department: 'Office of Highway Maintenance',
+    reason: 'Tecumseh Street is a county road, so the county repairs it.',
+    hedgedReason: 'Tecumseh Street appears to be a county road, so the county likely repairs it.',
+    coverageQuote: 'The Office of Highway Maintenance repairs sinkholes and potholes on County-maintained roads.',
+    coverageSource: COUNTY_PAGE,
+    officialWebsite: COUNTY_HOME,
+    sources: [COUNTY_PAGE],
+  });
+  const brief = `ORGANIZATION: ${PG_DPWT}\nCOVERAGE_URL: ${COUNTY_PAGE}\nOFFICIAL_WEBSITE: ${COUNTY_HOME}`;
+  const forbidden = () => new Response('Access Denied', { status: 403, headers: { 'content-type': 'text/html' } });
+  /** The second look's answer: findings with Google's citations to `cited`, and any URLs the model wrote anyway. */
+  const lookInteraction = (cited: string[], email = 'jdoe@co.pg.md.us', written: string[] = []) => ({
+    id: 'int_look',
+    status: 'completed',
+    steps: [
+      { type: 'google_search_call', id: 'c2', arguments: { queries: ["Prince George's County DPW&T Maryland Manual"] } },
+      { type: 'google_search_result', call_id: 'c2', result: [{ search_suggestions: LOOK_SUGGESTIONS }] },
+      {
+        type: 'model_output',
+        content: [
+          {
+            type: 'text',
+            text: `FINDINGS: The Maryland Manual lists the department. ${written.join(' ')}\nEMAIL: ${email}`,
+            annotations: cited.map((url) => ({ type: 'url_citation', url: cites(url), title: 'maryland.gov', start_index: 10, end_index: 40 })),
+          },
+        ],
+      },
+    ],
+  });
+  const blocked = (look: () => Response, budgetMs = 60_000, researchDraft = countyDraft) => {
+    const redirects = Object.fromEntries(
+      [MANUAL, MIRROR, COUNTY_OTHER, MDOT, TOWN].map((target) => [
+        cites(target),
+        () => new Response(null, { status: 302, headers: { location: target } }),
+      ]),
+    );
+    const h = harness({
+      research: [() => json(researchInteraction(brief, [])), look],
+      format: [() => json(formatInteraction(researchDraft))],
+      pages: {
+        ...redirects,
+        [COUNTY_HOME]: forbidden,
+        [COUNTY_PAGE]: forbidden,
+        [COUNTY_OTHER]: forbidden,
+        [MANUAL]: () => htmlResponse(manualHtml),
+        [MIRROR]: () => htmlResponse(manualHtml),
+        [MDOT]: () =>
+          htmlResponse(
+            "<title>Contact MDOT</title><p>The Maryland Department of Transportation serves Prince George's County. Public works questions go to your county.</p>",
+          ),
+        [TOWN]: () =>
+          htmlResponse(
+            `<title>Public Works | Capitol Heights, MD</title><p>Call (301) 499-8500 or write publicworks@capitolheightsmd.gov.</p>
+             <p>County roads are maintained by the ${PG_DPWT}.</p>`,
+          ),
+      },
+    });
+    const events: ReportProgress[] = [];
+    const options = { ...withContext, onProgress: (event: ReportProgress) => events.push(event) };
+    return { h, events, run: () => runInvestigation(request, options, { ...h.deps, budgetMs }) };
+  };
+
+  it('names the office from another official page that names it, says why, and shows no personal address', async () => {
+    const { h, events, run } = blocked(() => json(lookInteraction([MANUAL, MIRROR, COUNTY_OTHER], 'jdoe@co.pg.md.us', [MIRROR, COUNTY_OTHER])));
+    const result = await run();
+    const r = result.responsibility;
+
+    assert.equal(r.verdict, 'best_match');
+    assert.equal(r.organization, PG_DPWT);
+    assert.equal(r.department, 'Office of Highway Maintenance');
+    assert.equal(r.reason, 'Tecumseh Street appears to be a county road, so the county likely repairs it.');
+    assert.equal(r.evidence, null);
+    assert.equal(r.reportingUrl, null, "another site's page is not the office's reporting form");
+    assert.equal(r.email, null, 'a person’s address is never shown');
+    assert.deepEqual(result.sources, [
+      {
+        title: "Prince George's County, Maryland - Government, Executive Branch",
+        url: MANUAL,
+        note: 'Another official site that names this office.',
+        official: true,
+      },
+    ]);
+    assert.deepEqual(result.warnings, [
+      "Best match. Worth a quick check: we couldn't find a sentence on an official page that proves this office covers this exact spot.",
+      BLOCKED_WARNING,
+    ]);
+    assert.doesNotMatch(JSON.stringify(result), /jdoe|Roe/);
+    // Both calls' Google snippets, each whole and unchanged.
+    assert.equal(result.searchSuggestionsHtml, `${SUGGESTIONS}\n${LOOK_SUGGESTIONS}`);
+
+    // The refusal is respected: no other page on the county's site, and no copy of it on another host, whether a
+    // citation leads there or the model writes the address.
+    assert.ok(h.pageCalls.includes(MANUAL));
+    assert.ok(h.pageCalls.includes(cites(MIRROR)));
+    assert.ok(h.pageCalls.includes(cites(COUNTY_OTHER)));
+    assert.ok(!h.pageCalls.includes(COUNTY_OTHER));
+    assert.ok(!h.pageCalls.includes(MIRROR));
+
+    // One more grounded call, which gets the office and the place but never the photo or the note.
+    assert.equal(h.geminiBodies.length, 3);
+    const lookBody = h.geminiBodies[2];
+    assert.equal(lookBody.response_format, undefined);
+    assert.deepEqual(lookBody.tools, [{ type: 'google_search' }]);
+    assert.equal(typeof lookBody.input, 'string');
+    assert.match(String(lookBody.input), /Office: "Prince George's County Department of Public Works and Transportation"/);
+    assert.match(String(lookBody.input), /turned our server away.*www\.princegeorgescountymd\.gov/);
+    assert.doesNotMatch(JSON.stringify(lookBody), /North Gate|base64/);
+
+    assert.deepEqual(
+      events.map((event) => `${event.step}:${event.state}${event.pages ? ` ${event.pages.loaded}/${event.pages.opened}` : ''}`),
+      [
+        'facts:start',
+        'facts:done',
+        'search:start',
+        'search:done',
+        'check:start',
+        'check:done 0/2',
+        'second-look:start',
+        'second-look:done 1/3',
+      ],
+    );
+  });
+
+  it("confirms only when research's coverage quote is word for word on the other official page", async () => {
+    const { run } = blocked(() => json(lookInteraction([MANUAL], 'dpwt-od@co.pg.md.us')), 60_000, {
+      ...countyDraft,
+      coverageQuote: MANUAL_QUOTE,
+    });
+    const result = await run();
+    assert.equal(result.responsibility.verdict, 'confirmed');
+    assert.deepEqual(result.responsibility.evidence, { url: MANUAL, quote: MANUAL_QUOTE });
+    assert.equal(result.responsibility.reason, 'Tecumseh Street is a county road, so the county repairs it.');
+    assert.deepEqual(result.responsibility.email, { value: 'dpwt-od@co.pg.md.us', sourceUrl: MANUAL });
+    assert.deepEqual(result.warnings, [BLOCKED_WARNING]);
+  });
+
+  it("never shows another site's own inbox or phone number as the office's", async () => {
+    // Live on Dec 22: a town page naming the county's roads office showed the town's own public works line.
+    const { run } = blocked(
+      () => json(lookInteraction([TOWN], 'publicworks@capitolheightsmd.gov')),
+      60_000,
+      // Research gives the number as the county's; the town page that prints it loads only in the second look.
+      { ...countyDraft, phone: '301-499-8500', phoneSource: COUNTY_PAGE },
+    );
+    const result = await run();
+    assert.equal(result.responsibility.verdict, 'best_match');
+    assert.equal(result.sources[0]?.url, TOWN);
+    assert.equal(result.responsibility.email, null);
+    assert.equal(result.responsibility.phone, null);
+  });
+
+  it('stays unidentified when the other pages found do not name the office', async () => {
+    const { h, events, run } = blocked(() => json(lookInteraction([MDOT], 'unknown')));
+    const result = await run();
+    assert.equal(result.responsibility.verdict, 'unidentified');
+    assert.equal(result.responsibility.organization, null);
+    assert.ok(h.pageCalls.includes(MDOT), 'opened, but every word of the name is not the name');
+    assert.ok(!result.sources.some((source) => source.url === MDOT));
+    assert.ok(!result.warnings.some((warning) => warning.includes('turned our server away')));
+    assert.deepEqual(events.at(-1), { step: 'second-look', state: 'done', pages: { opened: 1, loaded: 1 } });
+    // The second look was grounded in Google Search, so its suggestions show even though it found nothing usable.
+    assert.equal(result.searchSuggestionsHtml, `${SUGGESTIONS}\n${LOOK_SUGGESTIONS}`);
+  });
+
+  it('stays unidentified when the second look fails, instead of failing the report', async (t) => {
+    t.mock.method(console, 'warn', () => undefined);
+    const { events, run } = blocked(() => json({ error: { code: 'rate_limit_exceeded', message: 'quota' } }, 429));
+    const result = await run();
+    assert.equal(result.responsibility.verdict, 'unidentified');
+    assert.equal(result.searchSuggestionsHtml, SUGGESTIONS);
+    assert.deepEqual(events.at(-1), { step: 'second-look', state: 'done', pages: { opened: 0, loaded: 0 } });
+  });
+
+  it('does not run when too little of the budget is left', async () => {
+    const { h, events, run } = blocked(() => json(lookInteraction([MANUAL])), 10_000);
+    const result = await run();
+    assert.equal(result.responsibility.verdict, 'unidentified');
+    assert.equal(h.geminiBodies.length, 2);
+    assert.ok(!events.some((event) => event.step === 'second-look'));
+  });
+
+  it('does not run when an official page loaded', async () => {
+    const h = harness({});
+    const events: ReportProgress[] = [];
+    const result = await runInvestigation(request, { ...withContext, onProgress: (event) => events.push(event) }, {
+      ...h.deps,
+      budgetMs: 60_000,
+    });
+    assert.equal(result.responsibility.verdict, 'confirmed');
+    assert.equal(h.geminiBodies.length, 2);
+    assert.ok(!events.some((event) => event.step === 'second-look'));
   });
 });
 

@@ -46,10 +46,11 @@ const BLOCK_TAGS: Record<string, true> = Object.fromEntries(
 );
 const SKIPPED_ELEMENTS: Record<string, true> = { script: true, style: true, noscript: true, template: true, svg: true, head: true };
 
-/** Index of the next `</name` at or after `from` (case-insensitive), or -1. */
+/** Index of the next `</name` at or after `from` (case-insensitive), or -1. `</header>` doesn't close a `<head>`. */
 function findClosingTag(html: string, name: string, from: number): number {
   for (let at = html.indexOf('</', from); at !== -1; at = html.indexOf('</', at + 2)) {
-    if (html.slice(at + 2, at + 2 + name.length).toLowerCase() === name) return at;
+    const end = at + 2 + name.length;
+    if (html.slice(at + 2, end).toLowerCase() === name && !/[a-z0-9-]/i.test(html[end] ?? '')) return at;
   }
   return -1;
 }
@@ -80,6 +81,8 @@ export function htmlToPage(html: string): { title: string | null; text: string; 
 
   const parts: string[] = [];
   let at = 0;
+  // Set once a <head> turns out to have no </head>, so a page of repeated <head> tags is scanned once, not per tag.
+  let unclosedHead = false;
   while (at < html.length) {
     const open = html.indexOf('<', at);
     if (open === -1) {
@@ -113,7 +116,14 @@ export function htmlToPage(html: string): { title: string | null; text: string; 
     if (close === -1) break; // an unfinished tag hides the rest, as in a browser
     at = close + 1;
     if (!closing && SKIPPED_ELEMENTS[name]) {
-      const end = findClosingTag(html, name, at);
+      const end = name === 'head' && unclosedHead ? -1 : findClosingTag(html, name, at);
+      if (end === -1 && name === 'head') {
+        // Browsers end an unclosed <head> where the body content starts (the Maryland Manual never closes it), so it
+        // hides nothing. Its <title> then reads as page text too, which is harmless.
+        unclosedHead = true;
+        parts.push(' ');
+        continue;
+      }
       if (end === -1) break;
       const endClose = html.indexOf('>', end);
       at = endClose === -1 ? html.length : endClose + 1;
