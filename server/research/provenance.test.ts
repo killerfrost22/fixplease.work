@@ -122,7 +122,7 @@ describe('campus website trust', () => {
 });
 
 describe('scanning hostile page text', () => {
-  it('processes a 2 MB pathological page in well under a second', () => {
+  it('processes 2 MB pathological pages in linear time', () => {
     const letters = 'a'.repeat(2 * 1024 * 1024);
     const started = performance.now();
     findEmails(letters);
@@ -133,7 +133,9 @@ describe('scanning hostile page text', () => {
     htmlToPage(`<script>${'<'.repeat(2 * 1024 * 1024)}`);
     htmlToPage(letters);
     const elapsed = performance.now() - started;
-    assert.ok(elapsed < 1000, `took ${Math.round(elapsed)} ms`);
+    // About 0.5 s for all seven on a laptop and 1.5 s on a shared CI runner. A pattern that rescans the page from
+    // every position takes minutes, so this limit catches that without failing on a slow machine.
+    assert.ok(elapsed < 10_000, `took ${Math.round(elapsed)} ms`);
   });
 
   it('still reads text and titles and skips comments and scripts', () => {
