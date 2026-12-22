@@ -12,7 +12,7 @@ The original plan (a public report database with tracking codes, a browse map, a
 - Live at https://fixplease.work on Render, behind Cloudflare. DNS stays at Porkbun (the apex A record points at Render). `/api/health` shows `researchConfigured: true`, and `http://` and `www` redirect (301) to `https://fixplease.work/`. Checked on Nov 9 with `curl`; no full report was run on the live site.
 - Domain: `fixplease.work`, registered at Porkbun on 2026-11-07 (renews 2027-11-07).
 - Only `main` is left. The merged feature branches were deleted locally and on GitHub on Nov 9.
-- No CI (no `.github/`).
+- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build` on pushes to `main` and on pull requests (added Dec 21; it runs for the first time on the next push).
 - **Greenbelt Station pilot** is live at https://gbs.fixplease.work since Nov 20. Porkbun has a `CNAME` from `gbs` to `fixplease.onrender.com`, and it's a custom domain on the same Render service, with a Google Trust Services certificate valid to Feb 18, 2027 (Render renews it). Setup steps are in the README under [Deploy → Pilot subdomain](README.md#pilot-subdomain).
 
 Live on https://gbs.fixplease.work on Nov 20, right after the domain was added:
@@ -62,27 +62,16 @@ The P0 list (needed for judging and the demo) is finished or no longer needed; s
   - Sending: "Open in Gmail" on iPhone (the undocumented `googlegmail:` scheme), with and without Gmail installed; "Open in mail app" on Android; "Save photo" lands in Files › Downloads (iPhone) or Downloads (Android) and attaches from Gmail; switching the From account before attaching keeps the draft
   - Add to Home Screen
   - Bot-check solve time on a mid-range phone (about 0.25 s on the dev desktop)
-- [ ] **Manual QA of failure paths:**
-  - Location denied
-  - Map tiles failing
-  - No Gemini key (offline banner)
-  - Rate-limit message
-  - Cancel investigation
-  - Slow network
-  - No console errors through the report flow
-- [ ] **README:** add screenshots or a GIF.
 - [ ] **Overpass is unreliable.** The public `overpass-api.de` returned 502s and timeouts all afternoon on Nov 7, and two mirrors timed out too, so road, route-number, campus, and streetlight facts were missing (context marked partial; Census and Nominatim still answered). On Nov 20, every live lookup came back without a road, and from another network the app's query timed out after 15 s on `overpass-api.de`, `overpass.private.coffee`, `maps.mail.ru`, and `overpass.kumi.systems` alike. Failures are now logged (`[geo] Overpass failed, skipping it for 60 s: …`). Point `OVERPASS_URL` at an instance that answers, or self-host.
+  - Dec 21, the app's query for a Baltimore Avenue pin, from a home network: `overpass-api.de` answered 502 or nothing within 20 s; `overpass.private.coffee` and `overpass.kumi.systems` answered within a second with an HTML "runtime error: open64 … osm3s_osm_base" page (their database was down); `maps.mail.ru` answered the full query in 10.7 s, past the app's 8 s limit. The `is_in` part (campus) was the slowest everywhere: alone it timed out at 20 s on `overpass-api.de` and `maps.mail.ru`. Both live reports that day were missing map facts.
 - [ ] **Domain email.** Set up Porkbun email forwarding for something like `hello@fixplease.work`. Use it in `GEOCODER_USER_AGENT` and as the contact on the site.
 - [ ] **Screen-reader pass** (VoiceOver on iPhone, NVDA on Windows) through the whole flow. Automated checks are in the Status block.
-- [ ] **CI:** add a GitHub Actions workflow for `npm ci` → `npm test` → `npm run build`. The remote is `github.com/killerfrost22/gullhacks26-Infra`.
 - [ ] **Campus fallback is weak.** When Overpass fails, the campus comes from Nominatim's reverse lookup, which finds it only if the mapped object at the pin is the university itself (at the UMD pin it returned a ChargePoint charger).
-- [ ] **"Best match" reasons can sound certain.** In the live test the reason read "Because this segment is designated as a state-maintained roadway…" under a "Best match" stamp, with no page proving it. The stamp and the "Before you send" warning flag it, but the format prompt in `server/research/prompt.ts` should ask for hedged wording ("likely", "appears to") when the verdict isn't confirmed.
-- [ ] **Search markers overlap on phones.** At 375 px, results close together overlap on the map. The highlighted one draws on top and the numbered list still works; consider clustering or offsetting.
 - [ ] **Prince George's County's site blocks the page checks.** `princegeorgescountymd.gov` answers the server's page loader with HTTP 403 (it answered `curl` the same way on Nov 19), so no county page loads and every report the model correctly routes to PG County DPW&T ends "We couldn't identify the office". All three models in the Nov 19 benchmark (case D) named the county correctly and were withheld every time. College Park sits in this county. Find out what the site's bot protection accepts, or confirm through another official source the county publishes.
+  - Dec 21: the block is Akamai's (`Server-Timing: ak_p`, a cached 403 from the CDN edge). The home page, the DPW&T page, and even `/robots.txt` answer 403 to a desktop Chrome user agent with browser `Accept` headers too, so changing the page loader's headers won't get through.
 
 ## Open — P2
 
-- [ ] **Wide screens (1920 px):** the note textarea runs about 120 characters per line, past the 75-character limit in `AGENTS.md`. Seen during the pilot review on Nov 20; the main site has the same layout.
 - [ ] **Real progress while a report runs.** The request is a single call with no progress events, so the screen lists what happens without claiming which step is running. Stream stage events from the server (e.g. SSE) to show real progress.
 - [ ] Google's search-suggestion chips are 32 px tall at 768 px and up (under our 44 px target) and follow the device's dark mode on our light page. Google's terms require showing them unchanged, so this can only change if Google's markup does.
 - [ ] For sustained public traffic, move off the public OSM tile server, Nominatim, and Overpass (usage policies), or self-host them. `NOMINATIM_BASE_URL` and `OVERPASS_URL` already make that a config change; tiles are hard-coded in `src/flow/PinMap.tsx`.
@@ -92,6 +81,18 @@ The P0 list (needed for judging and the demo) is finished or no longer needed; s
 - [ ] Shared store for rate limits and captcha replay state, so more than one instance can run. Both are in memory now.
 
 ---
+
+## Done (Dec 21)
+
+- [x] **"Best match" reasons are hedged.** The format call now writes the reason twice, `reason` and `hedgedReason` ("likely", "appears to"), and the server shows the hedged one whenever no loaded official page proves the office covers the spot. Both speak to the resident: the Nov 19 benchmark had reasons addressed to the office ("You are responsible for maintaining campus infrastructure…"). A live report on Dec 21 read "Baltimore Avenue in College Park appears to be U.S. Route 1… The Maryland Department of Transportation State Highway Administration likely handles maintenance…" under "Best match". README and `/tech` say so.
+- [x] **Search markers no longer overlap.** Results whose 44 px tap targets would overlap at the current zoom fan out in a ring around their middle, each with a line to its real spot, and re-fan on zoom. Choosing one still pins its real coordinates. The map is fitted with room for the zoom buttons and the attribution. New scene: `pin-results-near` (four results a few doors apart, two on the same point).
+- [x] **Map tiles failing:** the notice moved from over the bottom of the map, where it hid result markers at 375 px, to a warning above the map like the other pin-step warnings.
+- [x] **Wide screens:** the note step is capped at 36rem, about 72 characters per line at 768 px and up (was 92 at 1920 px).
+- [x] `/tech` trust list: a rule beside a taller one keeps its text under its title (the grid used to spread the gap).
+- [x] CI workflow (see Status).
+- [x] README: three phone screenshots from a live report (pin, result, email).
+- [x] Failure paths, checked in headless Chromium at 375 px against the dev server and a local production build: location denied shows "Location access is off for this site…"; tiles failing (blocked with a route) shows the warning above the map with every marker visible; no Gemini key shows the offline banner and disables "Find who fixes it"; with `RESEARCH_RATE_LIMIT=1`, a second report shows "That's a lot of reports in a short time…"; Cancel aborts the request, says "Cancelled. Nothing was kept…", and focuses "Find who fixes it"; on Slow 3G with 4× CPU throttling the page loads in about 6 s (DOMContentLoaded 2.1 s) and the hero settles. No console errors through two live reports (18 s and 22 s, both "Best match", MDOT SHA). Not on a real phone; see the real-device pass.
+- [x] Checks on Dec 21: 203/203 tests pass; `tsc --noEmit` and `vite build` are clean, first-load JS 99.8 kB gzip (Leaflet chunk 45.7 kB, loaded on demand). Lighthouse mobile on the production build, `/`, `/tech`, `/privacy`: Performance 97, Accessibility 100, Best Practices 100, SEO 100; LCP 2.3 s, CLS ≤ 0.046. axe: no violations on `pin-results-near` (375, 1440), `pin-results` with tiles failing (375), `note` (1920), `note-limit` (375), and `/tech` (375, 1440).
 
 ## Done (email and sending, Dec 17)
 

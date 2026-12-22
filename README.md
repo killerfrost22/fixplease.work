@@ -7,6 +7,14 @@ Fix Please is a phone-first web app (it works on desktop too) for reporting brok
 
 ![Fix Please at 1440 px wide: the headline "Something broken? Find who fixes it." beside step 1 of the report, the photo](docs/images/home.png)
 
+<p>
+  <img src="docs/images/phone-pin.webp" width="250" alt="Step 2 on a phone: the survey-paint pin on Baltimore Avenue in College Park, moved onto the road from the 7-Eleven that address search found">
+  <img src="docs/images/phone-result.webp" width="250" alt="The result on a phone: a 'Best match. Worth a quick check.' stamp over Maryland Department of Transportation State Highway Administration, with a reason worded as likely rather than certain">
+  <img src="docs/images/phone-email.webp" width="250" alt="The editable email on a phone: an empty To line with a note that no published email was found, the 'Repair request:' subject, and a message listing what, where, the exact spot, and a map link">
+</p>
+
+A live report on a phone (Dec 21, 2026): pin the spot, see who fixes it and how sure the app is, then edit the email and send it yourself.
+
 ## Awards
 
 - **Winner, Public Systems & Infrastructure**, GullHacks 2026
@@ -71,7 +79,7 @@ Orange boxes are your steps. Everything between them happens on the server, whic
 ### Why you can trust the result
 
 - A link only counts if the server can open it. Pages Google's search returned count (their redirect links are resolved to the real page first). The model can also name an office's page that search didn't return, but it counts only if it's on a government or university domain, on a site search already returned, or on the campus's own website, and it loads right now. A made-up link never loads, so it's dropped.
-- "Confirmed on an official site" means the sentence that proves who covers this road or asset was found word for word on an official page we loaded. "Best match. Worth a quick check." needs at least one official page we loaded. With neither, the result says we couldn't identify the office and shows only the map facts. We never make up an office name.
+- "Confirmed on an official site" means the sentence that proves who covers this road or asset was found word for word on an official page we loaded. "Best match. Worth a quick check." needs at least one official page we loaded, and its reason is hedged ("appears to", "likely") instead of stated as fact: Gemini writes both versions, and the server picks the hedged one when no loaded page proves it. With neither, the result says we couldn't identify the office and shows only the map facts. We never make up an office name.
 - An email address or phone number only shows up if it's published on an official page we read, and an email must be a repair or service inbox on the office's own domain (e.g. `streetmaintenance@city.gov`). Personal, press, HR, and webmaster addresses are never picked. Contact details and links the model writes into its own text are removed unless they're the checked ones. Many cities only take reports through a web form, so the result often links to that form and leaves the email's To line for you.
 - If Gemini refuses an answer for repeating web text too closely, the server retries once without quotes. That result can be at most "best match".
 
@@ -191,10 +199,11 @@ src/                       React app
 shared/types.ts            Types shared by the server and the app
 shared/pilots.ts           Pilot sites: subdomain, area circle, partner and the page that publishes its inbox
 public/                    Favicon, app icons, web app manifest, share image
-docs/                      Model benchmark write-up, README screenshot, and other docs
+docs/                      Model benchmark write-up, README screenshots, and other docs
 benchmarks/gemini-models/  Model benchmark script, test photos, and raw results
 submission/                Devpost write-up, demo video script, thumbnail; video/ is the Remotion photo video
 TODO.md                    Feature roadmap
+.github/workflows/ci.yml   CI: install, test, and build on pushes to main and pull requests
 ```
 
 ## Tests
@@ -208,6 +217,8 @@ npm run build     # type check + production build into dist/
 ```
 
 Tests sit next to the code they test as `*.test.ts`: server tests under `server/`, shared ones under `shared/`, client tests in `src/lib/`.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, and `npm run build` on every push to `main` and every pull request.
 
 ### Design review
 
