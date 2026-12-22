@@ -16,6 +16,7 @@ import {
   type InvestigationRequest,
   type LocationContext,
   type Place,
+  type ReportProgress,
 } from '../shared/types.js';
 import { insideCircle, pilotForHost, type Circle, type Pilot } from '../shared/pilots.js';
 import type { Captcha } from './captcha.js';
@@ -39,6 +40,7 @@ export interface ResearchDeps {
       signal?: AbortSignal;
       getContext?: (point: Coordinates, signal?: AbortSignal) => Promise<LocationContext>;
       pilot?: Pilot | null;
+      onProgress?: (event: ReportProgress) => void;
     },
   ): Promise<Investigation>;
 }
@@ -89,6 +91,64 @@ async function sendWhileConnected(res: Response, work: (signal: AbortSignal) => 
     if (!controller.signal.aborted) res.json(body);
   } catch (error) {
     if (!controller.signal.aborted) throw error;
+  }
+}
+
+const INTERNAL_ERROR = new ApiError(500, 'Something went wrong on our side. Try again in a moment.', 'INTERNAL_ERROR');
+
+/** Logs an unexpected error. Only the stack: error objects can hold request data (bodies, photos) in extra properties. */
+function logUnexpected(req: Request, error: unknown): void {
+  const detail = error instanceof Error ? (error.stack ?? `${error.name}: ${error.message}`) : String(error);
+  console.error(`Unexpected error on ${req.method} ${req.path}: ${detail.slice(0, 4000)}`);
+}
+
+/**
+ * Runs `work` and streams it as Server-Sent Events: a `progress` event each time it reports one, then exactly one
+ * `result` or `error` event. The 200 and headers go out at once, so from here on a failure is an `error` event with
+ * the usual `{ error, code }` body. Like `sendWhileConnected`, the signal aborts if the client goes away, and nothing
+ * is written once it has.
+ */
+async function streamWhileConnected(
+  req: Request,
+  res: Response,
+  work: (signal: AbortSignal, onProgress: (event: ReportProgress) => void) => Promise<unknown>,
+): Promise<void> {
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableFinished) controller.abort();
+  });
+  res.status(200).set({
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    // no-transform: a proxy that compresses or rewrites the body would hold events back until it has enough.
+    'Cache-Control': 'no-store, no-transform',
+    // nginx-style proxies buffer responses unless told not to.
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders();
+  const send = (event: 'progress' | 'result' | 'error', data: unknown) => {
+    if (controller.signal.aborted || res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  try {
+    const result = await work(controller.signal, (event) => {
+      // Progress is a courtesy to the page; a failed write must never fail the report.
+      try {
+        send('progress', event);
+      } catch {
+        // The connection is going away; 'close' aborts the work.
+      }
+    });
+    send('result', result);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    if (error instanceof ApiError) {
+      send('error', error.toBody());
+    } else {
+      logUnexpected(req, error);
+      send('error', INTERNAL_ERROR.toBody());
+    }
+  } finally {
+    if (!res.writableEnded) res.end();
   }
 }
 
@@ -271,8 +331,15 @@ export function createApp(deps: AppDeps): Express {
           'OUTSIDE_PILOT_AREA',
         );
       }
-      await sendWhileConnected(res, (signal) =>
-        research.investigate(request, { signal, getContext: geo.getLocationContext, pilot }),
+      // A page from before streaming (cached during a deploy) doesn't ask for events and gets plain JSON.
+      if (!req.get('accept')?.toLowerCase().includes('text/event-stream')) {
+        await sendWhileConnected(res, (signal) =>
+          research.investigate(request, { signal, getContext: geo.getLocationContext, pilot }),
+        );
+        return;
+      }
+      await streamWhileConnected(req, res, (signal, onProgress) =>
+        research.investigate(request, { signal, getContext: geo.getLocationContext, pilot, onProgress }),
       );
     },
   );
@@ -370,11 +437,8 @@ export function createApp(deps: AppDeps): Express {
       res.status(400).json(invalid.toBody());
       return;
     }
-    // Only the stack: error objects can hold request data (bodies, photos) in extra properties.
-    const detail = error instanceof Error ? (error.stack ?? `${error.name}: ${error.message}`) : String(error);
-    console.error(`Unexpected error on ${req.method} ${req.path}: ${detail.slice(0, 4000)}`);
-    const internal = new ApiError(500, 'Something went wrong on our side. Try again in a moment.', 'INTERNAL_ERROR');
-    res.status(500).json(internal.toBody());
+    logUnexpected(req, error);
+    res.status(500).json(INTERNAL_ERROR.toBody());
   };
   app.use(errorHandler);
 

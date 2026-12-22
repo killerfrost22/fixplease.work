@@ -4,6 +4,7 @@ import type {
   InvestigationRequest,
   LocationContext,
   PublishedContact,
+  ReportProgress,
   SourceLink,
 } from '../../shared/types.js';
 import type { Pilot } from '../../shared/pilots.js';
@@ -44,6 +45,8 @@ export interface InvestigateOptions {
   getContext?: (point: Coordinates, signal?: AbortSignal) => Promise<LocationContext>;
   /** The pilot the report came from. Its partner gets the report, and no office research runs. */
   pilot?: Pilot | null;
+  /** Called when a stage starts or ends, so the page can show real progress. Never throws back into the pipeline. */
+  onProgress?: (event: ReportProgress) => void;
 }
 
 /** Everything the pipeline touches outside itself, so tests can run it offline. */
@@ -186,11 +189,14 @@ async function investigateWithin(
     mark = now;
   };
 
+  const progress = options.onProgress ?? (() => undefined);
   const point = { latitude: request.location.latitude, longitude: request.location.longitude };
   // Without a photo the note is the only description, and nothing the model or the server writes may mention a photo.
   const hasPhoto = request.photoDataUrl !== null;
+  progress({ step: 'facts', state: 'start' });
   const context = await waitForContext(options.getContext, point, signal, deps.contextWaitMs);
   signal.throwIfAborted();
+  progress({ step: 'facts', state: 'done' });
   phase('context');
 
   // ---- research (search grounding + URL context); one no-quote retry if blocked for recitation
@@ -211,6 +217,7 @@ async function investigateWithin(
       ),
     );
   let grounded: GroundedOutput;
+  progress({ step: 'search', state: 'start' });
   try {
     grounded = await research();
   } catch (error) {
@@ -219,7 +226,9 @@ async function investigateWithin(
     grounded = await research();
   }
   if (!grounded.text) throw researchFailed();
+  progress({ step: 'search', state: 'done' });
   phase('research');
+  progress({ step: 'check', state: 'start' });
 
   // ---- load cited pages while the format call runs
   const campusHost = trustedCampusHost(context?.campus?.website);
@@ -253,13 +262,12 @@ async function investigateWithin(
     return requests;
   };
   for (const source of searchSources) attempted.add(urlKey(source.url) ?? source.url);
-  const firstRound = loadPages(
-    [
-      ...searchSources.map((s) => ({ url: s.url, searchReturned: true, searchTitle: s.title })),
-      ...namedRequests([...urlsInText(grounded.text), ...grounded.modelNamedUrls]),
-    ],
-    loadOptions,
-  );
+  const firstRequests: PageRequest[] = [
+    ...searchSources.map((s) => ({ url: s.url, searchReturned: true, searchTitle: s.title })),
+    ...namedRequests([...urlsInText(grounded.text), ...grounded.modelNamedUrls]),
+  ];
+  let opened = firstRequests.length;
+  const firstRound = loadPages(firstRequests, loadOptions);
 
   const sourceIds = searchSources.map((source, index) => ({ id: `S${index + 1}`, ...source }));
   const format = async (): Promise<Draft> => {
@@ -316,9 +324,11 @@ async function investigateWithin(
     [...Object.values(refs), ...draftSourceUrls].filter((url): url is string => url !== null),
   );
   if (secondRound.length) {
+    opened += secondRound.length;
     pages = [...pages, ...(await loadPages(secondRound, loadOptions))];
     phase('more pages');
   }
+  progress({ step: 'check', state: 'done', pages: { opened, loaded: pages.length } });
 
   // Search pages always count; a model-named page counts only if where it actually landed passes the URL rules.
   const kept = pages.filter((page) => page.searchReturned || modelNamedHostAllowed(page.host, rules));
@@ -454,6 +464,7 @@ async function investigatePilot(
   model: string,
 ): Promise<Investigation> {
   const { signal } = call;
+  const progress = options.onProgress ?? (() => undefined);
   const point = { latitude: request.location.latitude, longitude: request.location.longitude };
   const hasPhoto = request.photoDataUrl !== null;
   const describe = async (): Promise<PilotDraft> => {
@@ -470,17 +481,30 @@ async function investigatePilot(
     );
     return parseJson(readInteraction(interaction).text, (value) => parsePilotDraftValue(value, hasPhoto));
   };
+  /** Runs one side-by-side stage between its start and done events. */
+  const stage = async <T>(step: ReportProgress['step'], work: Promise<T>, pagesOf?: (value: T) => ReportProgress['pages']) => {
+    const value = await work;
+    progress({ step, state: 'done', ...(pagesOf ? { pages: pagesOf(value) } : {}) });
+    return value;
+  };
+  progress({ step: 'facts', state: 'start' });
+  progress({ step: 'read', state: 'start' });
+  progress({ step: 'contact', state: 'start' });
   // Map facts only fill in the result's chips and the email's location line. Neither of the other two rejects.
   const [context, draft, pages] = await Promise.all([
-    waitForContext(options.getContext, point, signal, deps.contextWaitMs),
-    describe(),
-    loadPages([{ url: pilot.contactPage, searchReturned: false }], {
-      resolve: deps.resolve,
-      transport: deps.pageTransport,
-      signal,
-      campusHost: null,
-      timeoutMs: deps.pageTimeoutMs,
-    }),
+    stage('facts', waitForContext(options.getContext, point, signal, deps.contextWaitMs)),
+    stage('read', describe()),
+    stage(
+      'contact',
+      loadPages([{ url: pilot.contactPage, searchReturned: false }], {
+        resolve: deps.resolve,
+        transport: deps.pageTransport,
+        signal,
+        campusHost: null,
+        timeoutMs: deps.pageTimeoutMs,
+      }),
+      (loaded) => ({ opened: 1, loaded: loaded.length }),
+    ),
   ]);
   signal.throwIfAborted();
 

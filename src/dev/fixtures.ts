@@ -2,7 +2,7 @@
 // layout review (example.org hosts), except the Google search-suggestions markup, which is a real
 // capture from a live report so its layout quirks show up here. None of it ships in production.
 import { PILOTS } from '../../shared/pilots';
-import type { Investigation, LocationContext, Place } from '../../shared/types';
+import type { Investigation, LocationContext, Place, ReportProgress } from '../../shared/types';
 import type { PreparedPhoto } from '../lib/photo';
 import LIVE_SUGGESTIONS_HTML from './search-suggestions-live.html?raw';
 
@@ -271,3 +271,28 @@ export const REPORT_PILOT_PAGE_DOWN: Investigation = {
   sources: [],
   warnings: [`The ${GBS.organization} website didn’t load just now, so we can’t show its email address. Check its website for the address before you send.`],
 };
+
+// Progress events in the order the server sends them, cut off at a moment worth reviewing.
+export const PROGRESS_SEARCH: ReportProgress[] = [
+  { step: 'facts', state: 'start' },
+  { step: 'facts', state: 'done' },
+  { step: 'search', state: 'start' },
+];
+
+export const PROGRESS_CHECK: ReportProgress[] = [...PROGRESS_SEARCH, { step: 'search', state: 'done' }, { step: 'check', state: 'start' }];
+
+/** The office's own pages didn't load, so the server looks for another official page. */
+export const PROGRESS_SECOND_LOOK: ReportProgress[] = [
+  ...PROGRESS_CHECK,
+  { step: 'check', state: 'done', pages: { opened: 7, loaded: 4 } },
+  { step: 'second-look', state: 'start' },
+];
+
+/** A pilot report with map facts and the partner's page done, still reading the problem. */
+export const PROGRESS_PILOT: ReportProgress[] = [
+  { step: 'facts', state: 'start' },
+  { step: 'read', state: 'start' },
+  { step: 'contact', state: 'start' },
+  { step: 'facts', state: 'done' },
+  { step: 'contact', state: 'done', pages: { opened: 1, loaded: 1 } },
+];

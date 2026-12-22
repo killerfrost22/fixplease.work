@@ -10,6 +10,10 @@ import {
   CONTEXT_TOWN,
   PLACE,
   PLACE_PILOT,
+  PROGRESS_CHECK,
+  PROGRESS_PILOT,
+  PROGRESS_SEARCH,
+  PROGRESS_SECOND_LOOK,
   REPORT_BEST_MATCH,
   REPORT_BEST_MATCH_NO_PHOTO,
   REPORT_CONFIRMED,
@@ -59,6 +63,13 @@ const SCENES: Record<string, { gps?: boolean; build: SceneBuilder }> = {
   'note-pilot-no-photo': { build: () => ({ health: ONLINE, flow: { withoutPhoto: true, pin: confirmedPilot, details: '' } }) },
   'investigating-pilot': {
     build: (photo) => ({ health: ONLINE, flow: { photo, pin: confirmedPilot, details: NOTE_PILOT, phase: 'investigating' } }),
+  },
+  'investigating-pilot-progress': {
+    build: (photo) => ({
+      health: ONLINE,
+      flow: { photo, pin: confirmedPilot, details: NOTE_PILOT, phase: 'investigating' },
+      progress: PROGRESS_PILOT,
+    }),
   },
   'result-pilot': {
     build: (photo) => ({
@@ -114,6 +125,27 @@ const SCENES: Record<string, { gps?: boolean; build: SceneBuilder }> = {
   },
   investigating: {
     build: (photo) => ({ health: ONLINE, flow: { photo, pin: confirmed, details: NOTE, phase: 'investigating' } }),
+  },
+  'investigating-search': {
+    build: (photo) => ({
+      health: ONLINE,
+      flow: { photo, pin: confirmed, details: NOTE, phase: 'investigating' },
+      progress: PROGRESS_SEARCH,
+    }),
+  },
+  'investigating-check': {
+    build: (photo) => ({
+      health: ONLINE,
+      flow: { photo, pin: confirmed, details: NOTE, phase: 'investigating' },
+      progress: PROGRESS_CHECK,
+    }),
+  },
+  'investigating-second-look': {
+    build: () => ({
+      health: ONLINE,
+      flow: { withoutPhoto: true, pin: confirmed, details: NOTE_NO_PHOTO, phase: 'investigating' },
+      progress: PROGRESS_SECOND_LOOK,
+    }),
   },
   'result-confirmed': {
     build: (photo) => ({

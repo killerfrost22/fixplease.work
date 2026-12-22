@@ -206,6 +206,24 @@ export interface Health {
 /** Header that carries the solved ALTCHA payload on POST /api/investigate. */
 export const CAPTCHA_HEADER = 'X-Captcha-Token';
 
+// ---------------------------------------------------------------- progress
+
+/**
+ * A stage of the server's work on one report. With `Accept: text/event-stream`, POST /api/investigate streams a
+ * `progress` event (a ReportProgress) each time a stage starts or ends, then one `result` event (the Investigation)
+ * or one `error` event (an ApiErrorBody). Without that header it answers with plain JSON, as before.
+ * Office research runs facts → search → check, plus second-look when the office's own pages didn't load.
+ * A pilot report runs facts, read, and contact side by side.
+ */
+export type ProgressStep = 'facts' | 'search' | 'check' | 'second-look' | 'read' | 'contact';
+
+export interface ReportProgress {
+  step: ProgressStep;
+  state: 'start' | 'done';
+  /** `check`, `second-look`, and `contact` when done: pages the server tried to open in that step, and how many loaded. */
+  pages?: { opened: number; loaded: number };
+}
+
 // ---------------------------------------------------------------- errors
 
 export const API_ERROR_CODES = [

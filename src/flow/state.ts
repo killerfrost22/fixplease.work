@@ -1,4 +1,4 @@
-import type { Coordinates, Health, Investigation, LocationContext, Place } from '../../shared/types';
+import type { Coordinates, Health, Investigation, LocationContext, Place, ReportProgress } from '../../shared/types';
 import type { PreparedPhoto } from '../lib/photo';
 
 export type PinSource = 'photo' | 'device' | 'search' | 'map' | 'manual';
@@ -68,4 +68,6 @@ export interface Scene {
   health?: Health;
   photoError?: string;
   pinUi?: Partial<PinUi>;
+  /** Progress events already received, shown on the investigating screen. */
+  progress?: ReportProgress[];
 }

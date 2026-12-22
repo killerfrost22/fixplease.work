@@ -672,6 +672,7 @@
   display: grid;
   gap: var(--space-4);
   justify-items: start;
+  container-type: inline-size;
 }
 
 .investigating-title {
@@ -707,44 +708,6 @@
   }
 }
 
-/* Indeterminate: a stroke of paint sweeping along a road line. It shows work, not progress. */
-.working {
-  position: relative;
-  width: 100%;
-  max-width: 28rem;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--line);
-  overflow: hidden;
-}
-
-.working-bar {
-  position: absolute;
-  inset: 0;
-  width: 40%;
-  border-radius: inherit;
-  background: var(--paint);
-  animation: sweep 1.4s var(--ease-in-out) infinite;
-}
-
-@keyframes sweep {
-  from {
-    transform: translateX(-100%);
-  }
-
-  to {
-    transform: translateX(250%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .working-bar {
-    animation: none !important;
-    width: 100%;
-    opacity: 0.5;
-  }
-}
-
 .investigating-time {
   color: var(--muted);
   font-size: var(--step--1);
@@ -759,23 +722,206 @@
   margin-top: var(--space-3);
 }
 
-.steps-now {
+.investigating > .btn {
+  margin-top: var(--space-3);
+}
+
+/* Real progress: each stop on the route is a stage the server has reported starting or finishing. */
+.progress {
+  --mark: 2rem;
+  --label-size: var(--step-0);
   display: grid;
-  gap: var(--space-2);
   width: 100%;
   max-width: var(--measure);
 }
 
-.steps-now li {
-  display: flex;
-  align-items: baseline;
+.progress-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--mark) minmax(0, 1fr);
+  column-gap: var(--space-4);
+  padding-bottom: var(--space-5);
+}
+
+.progress-step:last-child {
+  padding-bottom: 0;
+}
+
+/* The road between stops: dashed ahead, painted solid once the stage before it is done. */
+.progress:not(.progress--parallel) .progress-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--mark) + var(--space-1));
+  bottom: var(--space-1);
+  left: calc(var(--mark) / 2 - 1px);
+  border-left: 2px dashed var(--line-strong);
+}
+
+.progress:not(.progress--parallel) .progress-step[data-state='done']:not(:last-child)::before {
+  border-left-style: solid;
+  border-color: var(--ink);
+}
+
+.progress-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--mark);
+  height: var(--mark);
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: var(--step-0);
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* Running: a survey target that pings, like the spot you pinned. */
+.progress-step[data-state='current'] .progress-mark {
+  border-color: var(--paint);
+}
+
+.progress-step[data-state='current'] .progress-mark::before {
+  content: '';
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--paint);
+}
+
+.progress-step[data-state='current'] .progress-mark::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--paint);
+  border-radius: 50%;
+  animation: ping 1.6s var(--ease-out) infinite;
+}
+
+@keyframes ping {
+  from {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+.progress-step[data-state='done'] .progress-mark {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* The check is stamped on the moment the server says the stage is done. */
+.progress-mark svg {
+  animation: stamp 360ms var(--ease-stamp) both;
+}
+
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: scale(0.4) rotate(-14deg);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.progress-text {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  /* Centres the label's first line on the mark. */
+  padding-top: calc((var(--mark) - 1.35 * var(--label-size)) / 2);
+}
+
+.progress-label {
+  font-size: var(--label-size);
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.progress-step[data-state='upcoming'] .progress-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.progress-note {
+  color: var(--ink-2);
+  font-size: var(--step--1);
+}
+
+.progress-status {
+  color: var(--muted);
+  font-size: var(--step--1);
+}
+
+.progress-step[data-state='current'] .progress-status {
+  color: var(--paint-ink);
+  font-weight: 700;
+}
+
+/* A stage that joins mid-report (the second look) arrives under the one before it. */
+.progress-step--late {
+  animation: step-in 420ms var(--ease-out) both;
+}
+
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A pilot's stages run at the same time, so they sit side by side instead of along a route. */
+.progress--parallel {
   gap: var(--space-3);
 }
 
-.steps-now-num {
-  flex: none;
-  width: 2ch;
-  color: var(--muted);
-  font-family: var(--font-display);
-  font-weight: 800;
+.progress--parallel .progress-step {
+  padding: var(--space-4);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-2);
+  background: var(--card);
+}
+
+@container (min-width: 36rem) {
+  /* The route is the live part of the screen; on wider columns it gets the room to read as one. */
+  .progress:not(.progress--parallel) {
+    --mark: 2.5rem;
+    --label-size: var(--step-1);
+  }
+
+  .progress--parallel {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    max-width: none;
+  }
+
+  .progress--parallel .progress-step {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    row-gap: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* A still ring keeps the running stage's shape without the motion. */
+  .progress-step[data-state='current'] .progress-mark::after {
+    animation: none !important;
+    opacity: 0.35;
+    transform: scale(1.4);
+  }
 }

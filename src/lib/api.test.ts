@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
-import { CAPTCHA_HEADER, type Investigation, type InvestigationRequest } from '../../shared/types';
+import { CAPTCHA_HEADER, type Investigation, type InvestigationRequest, type ReportProgress } from '../../shared/types';
 import { ApiRequestError, fetchHealth, requestInvestigation, reversePlace, searchPlaces } from './api';
 
 const realFetch = globalThis.fetch;
@@ -152,5 +152,143 @@ describe('requestInvestigation', () => {
     controller.abort();
     await assert.rejects(pending, isCode('ABORTED', 0));
     assert.equal(calls.length, 1, 'nothing is posted after cancelling');
+  });
+});
+
+describe('requestInvestigation event stream', () => {
+  const solveCaptcha = async () => 'token';
+  const encoder = new TextEncoder();
+  const PROGRESS: ReportProgress[] = [
+    { step: 'facts', state: 'start' },
+    { step: 'facts', state: 'done' },
+    { step: 'check', state: 'done', pages: { opened: 7, loaded: 5 } },
+  ];
+  /** A title with a three-byte character, so byte-sized chunks split it. */
+  const report = { issue: { title: 'Pothole by the 7‑Eleven’s door' } } as Investigation;
+
+  /** An event-stream response; the test pushes bytes with `push` and ends it with `close`. */
+  function stream() {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
+    return {
+      response: new Response(body, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } }),
+      push: (text: string) => controller.enqueue(encoder.encode(text)),
+      pushBytes: (bytes: Uint8Array) => controller.enqueue(bytes),
+      close: () => controller.close(),
+      fail: (reason: unknown) => controller.error(reason),
+    };
+  }
+
+  /** Answers the challenge, then the POST with `response`. */
+  function serve(response: (call: Call) => Response): Call[] {
+    return fakeFetch((call) => (call.url === '/api/captcha/challenge' ? json({ id: 'n' }) : response(call)));
+  }
+
+  test('asks for events, reports progress as each event arrives, and returns the result', { timeout: 5_000 }, async () => {
+    const sse = stream();
+    const calls = serve(() => sse.response);
+    const seen: ReportProgress[] = [];
+    let firstSeen!: () => void;
+    const first = new Promise<void>((resolve) => (firstSeen = resolve));
+    const pending = requestInvestigation(request, undefined, {
+      solveCaptcha,
+      onProgress: (event) => {
+        seen.push(event);
+        firstSeen();
+      },
+    });
+    sse.push(`event: progress\ndata: ${JSON.stringify(PROGRESS[0])}\n\n`);
+    // Only resolves if the event is handed over while the stream is still open.
+    await first;
+    assert.deepEqual(seen, [PROGRESS[0]]);
+    sse.push(`event: result\ndata: ${JSON.stringify(report)}\n\n`);
+    sse.close();
+    assert.deepEqual(await pending, report);
+    assert.match(new Headers(calls[1].init?.headers).get('Accept') ?? '', /text\/event-stream/);
+  });
+
+  test('events split anywhere, CRLF line ends, comments, and multi-line data all parse', async () => {
+    const sse = stream();
+    serve(() => sse.response);
+    const seen: ReportProgress[] = [];
+    const pending = requestInvestigation(request, undefined, { solveCaptcha, onProgress: (event) => seen.push(event) });
+    const text = [
+      ': keep-alive\r\n\r\n',
+      ...PROGRESS.map((event) => `event: progress\r\ndata: ${JSON.stringify(event)}\r\n\r\n`),
+      // A data field may span lines; they join with \n, which JSON reads as whitespace.
+      `event: result\r\ndata: {"issue":\r\ndata: ${JSON.stringify(report.issue)}}\r\n\r\n`,
+    ].join('');
+    // One byte at a time splits every \r\n pair and every multi-byte character.
+    for (const byte of encoder.encode(text)) sse.pushBytes(Uint8Array.of(byte));
+    sse.close();
+    assert.deepEqual(await pending, report);
+    assert.deepEqual(seen, PROGRESS);
+  });
+
+  test('an error event is an ApiRequestError with its code', async () => {
+    const sse = stream();
+    serve(() => sse.response);
+    const pending = requestInvestigation(request, undefined, { solveCaptcha });
+    sse.push(`event: progress\ndata: ${JSON.stringify(PROGRESS[0])}\n\n`);
+    sse.push(`event: error\ndata: ${JSON.stringify({ error: 'No luck.', code: 'RESEARCH_QUOTA' })}\n\n`);
+    sse.close();
+    await assert.rejects(pending, isCode('RESEARCH_QUOTA'));
+  });
+
+  test('a stream that ends without a result is NETWORK_ERROR, even mid-event', async () => {
+    const sse = stream();
+    serve(() => sse.response);
+    const pending = requestInvestigation(request, undefined, { solveCaptcha });
+    sse.push(`event: progress\ndata: ${JSON.stringify(PROGRESS[0])}\n\nevent: result\ndata: ${JSON.stringify(report)}`);
+    sse.close();
+    await assert.rejects(pending, isCode('NETWORK_ERROR', 0));
+
+    const dropped = stream();
+    serve(() => dropped.response);
+    const failing = requestInvestigation(request, undefined, { solveCaptcha });
+    dropped.push(`event: progress\ndata: ${JSON.stringify(PROGRESS[0])}\n\n`);
+    dropped.fail(new TypeError('network error'));
+    await assert.rejects(failing, isCode('NETWORK_ERROR', 0));
+  });
+
+  test('cancelling mid-stream is ABORTED and stops progress', async () => {
+    const sse = stream();
+    serve((call) => {
+      call.init?.signal?.addEventListener('abort', () => sse.fail(new DOMException('aborted', 'AbortError')));
+      return sse.response;
+    });
+    const controller = new AbortController();
+    const seen: ReportProgress[] = [];
+    let firstSeen!: () => void;
+    const first = new Promise<void>((resolve) => (firstSeen = resolve));
+    const pending = requestInvestigation(request, controller.signal, {
+      solveCaptcha,
+      onProgress: (event) => {
+        seen.push(event);
+        firstSeen();
+      },
+    });
+    sse.push(`event: progress\ndata: ${JSON.stringify(PROGRESS[0])}\n\n`);
+    await first;
+    controller.abort();
+    await assert.rejects(pending, isCode('ABORTED', 0));
+    assert.deepEqual(seen, [PROGRESS[0]]);
+  });
+
+  test('errors before the stream starts are JSON with their status, and the bot-check retry still applies', async () => {
+    let posts = 0;
+    const sse = stream();
+    serve(() => {
+      posts++;
+      return posts === 1 ? json({ error: 'Bot check failed.', code: 'CAPTCHA_INVALID' }, 403) : sse.response;
+    });
+    const pending = requestInvestigation(request, undefined, { solveCaptcha });
+    sse.push(`event: result\ndata: ${JSON.stringify(report)}\n\n`);
+    sse.close();
+    assert.deepEqual(await pending, report);
+    assert.equal(posts, 2);
+
+    serve(() => json({ error: 'Move the pin.', code: 'OUTSIDE_PILOT_AREA' }, 400));
+    await assert.rejects(requestInvestigation(request, undefined, { solveCaptcha }), isCode('OUTSIDE_PILOT_AREA', 400));
   });
 });

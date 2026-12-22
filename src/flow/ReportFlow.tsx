@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowRight, LoaderCircle, Pencil, Siren, TriangleAlert, WifiOff } from 'lucide-react';
-import { DETAILS_MIN_LENGTH_WITHOUT_PHOTO, type Health, type Place } from '../../shared/types';
+import { DETAILS_MIN_LENGTH_WITHOUT_PHOTO, type Health, type Place, type ReportProgress } from '../../shared/types';
 import { ApiRequestError, fetchHealth, fetchLocationContext, requestInvestigation } from '../lib/api';
 import { errorMessages, messageFor } from '../lib/messages';
 import type { PreparedPhoto } from '../lib/photo';
@@ -99,6 +99,8 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
   const noteHeading = useRef<HTMLHeadingElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const [cancelled, setCancelled] = useState(false);
+  /** The server's progress events for the report running now. */
+  const [progress, setProgress] = useState<ReportProgress[]>(() => scene?.progress ?? []);
 
   useEffect(() => {
     if (scene?.health) return;
@@ -178,11 +180,18 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
     const controller = new AbortController();
     requestAbort.current = controller;
     setCancelled(false);
+    setProgress([]);
     setState((current) => ({ ...current, phase: 'investigating', error: null }));
     try {
       const result = await requestInvestigation(
         { photoDataUrl: photo?.dataUrl ?? null, location: pin.place, details: details.trim() },
         controller.signal,
+        {
+          onProgress: (event) => {
+            // A cancelled report's last events must not land on the next one.
+            if (!controller.signal.aborted) setProgress((events) => [...events, event]);
+          },
+        },
       );
       if (controller.signal.aborted) return;
       setState((current) => ({ ...current, phase: 'result', report: result }));
@@ -421,7 +430,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
           </ol>
         )}
 
-        {phase === 'investigating' && <Investigating hasPhoto={photo !== null} onCancel={cancel} />}
+        {phase === 'investigating' && <Investigating hasPhoto={photo !== null} progress={progress} onCancel={cancel} />}
 
         {phase === 'result' && report && pin.place && (
           <ResultView

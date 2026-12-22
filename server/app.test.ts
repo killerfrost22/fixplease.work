@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { PILOTS, type Circle, type Pilot } from '../shared/pilots.js';
-import type { Investigation, InvestigationRequest, LocationContext, Place } from '../shared/types.js';
+import type { Investigation, InvestigationRequest, LocationContext, Place, ReportProgress } from '../shared/types.js';
 import { createApp, type AppDeps } from './app.js';
 import { ApiError } from './errors.js';
 
@@ -317,6 +317,174 @@ test('a client that disconnects aborts the signal passed to investigate', { time
   await request;
   // Resolves only through the abort listener; the test timeout catches a signal that never fires.
   await aborted;
+});
+
+const STREAM = { Accept: 'text/event-stream, application/json' };
+
+/** The events in a complete SSE body, in order, with their data parsed. */
+function parseEvents(text: string): Array<{ event: string; data: unknown }> {
+  assert.ok(text.endsWith('\n\n'), 'the stream ends after a complete event');
+  return text
+    .slice(0, -2)
+    .split('\n\n')
+    .map((block) => {
+      const lines = block.split('\n');
+      assert.equal(lines.length, 2, block);
+      assert.match(lines[0], /^event: /);
+      assert.match(lines[1], /^data: /);
+      return { event: lines[0].slice('event: '.length), data: JSON.parse(lines[1].slice('data: '.length)) };
+    });
+}
+
+const PROGRESS: ReportProgress[] = [
+  { step: 'facts', state: 'start' },
+  { step: 'facts', state: 'done' },
+  { step: 'search', state: 'start' },
+  { step: 'search', state: 'done' },
+  { step: 'check', state: 'start' },
+  { step: 'check', state: 'done', pages: { opened: 7, loaded: 5 } },
+];
+
+test('with Accept: text/event-stream, progress streams as it happens, then the result; without it, plain JSON', { timeout: 5_000 }, async () => {
+  const deps = fakeDeps();
+  // tsconfig targets ES2023, which has no Promise.withResolvers.
+  let release!: () => void;
+  let gate = new Promise<void>((resolve) => (release = resolve));
+  deps.research.investigate = async (_request, options) => {
+    options?.onProgress?.(PROGRESS[0]);
+    // Held until the client has read the first event, so a buffered response would time out here.
+    await gate;
+    for (const event of PROGRESS.slice(1)) options?.onProgress?.(event);
+    return REPORT;
+  };
+  const base = await start(deps);
+  const response = await investigate(base, { headers: STREAM });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'text/event-stream; charset=utf-8');
+  assert.equal(response.headers.get('cache-control'), 'no-store, no-transform');
+  assert.equal(response.headers.get('x-accel-buffering'), 'no');
+  assert.equal(response.headers.get('content-encoding'), null);
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  while (!text.includes('\n\n')) {
+    const { done, value } = await reader.read();
+    assert.equal(done, false, 'the first event arrives before the research finishes');
+    text += decoder.decode(value, { stream: true });
+  }
+  release();
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
+  assert.deepEqual(parseEvents(text), [
+    ...PROGRESS.map((data) => ({ event: 'progress', data })),
+    { event: 'result', data: REPORT },
+  ]);
+
+  // A page from before streaming sends no such Accept header and still gets the report as JSON.
+  gate = Promise.resolve();
+  const plain = await investigate(base);
+  assert.equal(plain.status, 200);
+  assert.match(plain.headers.get('content-type') ?? '', /^application\/json/);
+  assert.equal(plain.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await plain.json(), REPORT);
+});
+
+test('a research error after the stream started is one error event with its code and safe message', { timeout: 5_000 }, async () => {
+  const deps = fakeDeps();
+  let onProgress: ((event: ReportProgress) => void) | undefined;
+  deps.research.investigate = async (_request, options) => {
+    onProgress = options?.onProgress;
+    onProgress?.({ step: 'facts', state: 'start' });
+    throw new ApiError(502, "We couldn't finish finding who fixes this. Try again.", 'RESEARCH_FAILED');
+  };
+  const base = await start(deps);
+  const response = await investigate(base, { headers: STREAM });
+  assert.equal(response.status, 200);
+  assert.deepEqual(parseEvents(await response.text()), [
+    { event: 'progress', data: { step: 'facts', state: 'start' } },
+    { event: 'error', data: { error: "We couldn't finish finding who fixes this. Try again.", code: 'RESEARCH_FAILED' } },
+  ]);
+  // A pilot stage still running when another one failed reports in after the response has ended.
+  assert.doesNotThrow(() => onProgress?.({ step: 'contact', state: 'done', pages: { opened: 1, loaded: 1 } }));
+});
+
+test('an unexpected failure mid-stream is an INTERNAL_ERROR event, logged without details', async (t) => {
+  const deps = fakeDeps();
+  deps.research.investigate = async (_request, options) => {
+    options?.onProgress?.({ step: 'facts', state: 'start' });
+    throw new Error('provider said: key AIza-secret is invalid');
+  };
+  const logged: string[] = [];
+  t.mock.method(console, 'error', (message: string) => logged.push(message));
+  const base = await start(deps);
+  const text = await (await investigate(base, { headers: STREAM })).text();
+  assert.doesNotMatch(text, /AIza|provider/);
+  assert.deepEqual(parseEvents(text), [
+    { event: 'progress', data: { step: 'facts', state: 'start' } },
+    { event: 'error', data: { error: 'Something went wrong on our side. Try again in a moment.', code: 'INTERNAL_ERROR' } },
+  ]);
+  assert.equal(logged.length, 1);
+  assert.doesNotMatch(logged[0], /base64/);
+});
+
+test('failures before the research starts stay JSON errors with their status when streaming is asked for', async () => {
+  let calls = 0;
+  // Five rejected requests below count toward the limit, so the sixth is the one over it.
+  const deps = fakeDeps({ config: { trustProxy: false, clientIpHeader: null, researchRateLimit: 5, distDir } });
+  deps.research.investigate = async () => {
+    calls += 1;
+    return REPORT;
+  };
+  const base = await start(deps);
+  const headers = STREAM;
+  await expectError(await investigate(base, { headers, origin: 'https://evil.example.invalid' }), 403, 'FORBIDDEN_ORIGIN');
+  await expectError(await investigate(base, { headers, token: null }), 403, 'CAPTCHA_REQUIRED');
+  await expectError(await investigate(base, { headers, token: 'stale' }), 403, 'CAPTCHA_INVALID');
+  const badLocation = JSON.stringify({ ...REQUEST, location: { ...PLACE, latitude: 91 } });
+  await expectError(await investigate(base, { headers, body: badLocation }), 400, 'INVALID_LOCATION');
+  await expectError(await investigate(base, { headers, body: '{"photoDataUrl": ' }), 400, 'INVALID_REQUEST');
+  const outside = await raw(`${base}/api/investigate`, { ...pilotHeaders(base), ...STREAM }, 'POST', JSON.stringify(REQUEST));
+  assert.equal(outside.status, 400);
+  assert.match(outside.headers['content-type'] ?? '', /^application\/json/);
+  assert.deepEqual(JSON.parse(outside.body.toString()), {
+    error: 'This pilot covers Greenbelt Station only. Move the pin inside it, or report this on fixplease.work.',
+    code: 'OUTSIDE_PILOT_AREA',
+  });
+  await expectError(await investigate(base, { headers }), 429, 'RESEARCH_RATE_LIMITED');
+  assert.equal(calls, 0);
+});
+
+test('a client that disconnects mid-stream aborts the research, and later progress is dropped without throwing', { timeout: 5_000 }, async () => {
+  const deps = fakeDeps();
+  let markAborted!: (threw: boolean) => void;
+  const aborted = new Promise<boolean>((resolve) => (markAborted = resolve));
+  deps.research.investigate = (_request, options) =>
+    new Promise<Investigation>((_resolve, reject) => {
+      options?.signal?.addEventListener('abort', () => {
+        let threw = false;
+        try {
+          options.onProgress?.({ step: 'search', state: 'done' });
+        } catch {
+          threw = true;
+        }
+        markAborted(threw);
+        reject(options.signal?.reason);
+      });
+      options?.onProgress?.({ step: 'facts', state: 'start' });
+    });
+  const base = await start(deps);
+  const client = new AbortController();
+  const response = await fetch(`${base}/api/investigate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base, 'X-Captcha-Token': 'good', ...STREAM },
+    body: JSON.stringify(REQUEST),
+    signal: client.signal,
+  });
+  const reader = response.body!.getReader();
+  await reader.read();
+  client.abort();
+  await reader.read().catch(() => undefined);
+  // Resolves only through the abort listener; the test timeout catches a signal that never fires.
+  assert.equal(await aborted, false);
 });
 
 test('the captcha challenge endpoint returns the challenge uncached', async () => {
