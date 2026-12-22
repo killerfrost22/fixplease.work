@@ -18,7 +18,7 @@ results/<date>/
 
 ## Running it
 
-**It costs money.** Each report is two Gemini calls plus the Google searches the model chooses to run; see the latest run in the write-up for what a full run cost. Searches come out of the project's 5,000 free searches a month, shared by all Gemini 3+ models and by the live site, and after that cost $14 per 1,000.
+**It costs money.** Each report is two Gemini calls, or three when none of the office's official pages load (the app's second look, which `bench.ts` records as a research call, so `model@level` applies to it too), plus the Google searches the model chooses to run; see the latest run in the write-up for what a full run cost. Searches come out of the project's 5,000 free searches a month, shared by all Gemini 3+ models and by the live site, and after that cost $14 per 1,000.
 
 Run it from the repo root. The key comes from `GEMINI_API_KEY` in the environment, or from the repo's `.env`.
 

@@ -4,7 +4,7 @@ import { PILOT } from '../lib/pilot';
 import { Link } from '../router';
 
 const FACTS = [
-  { value: '2', label: 'Gemini calls per report', note: 'Research, then the report' },
+  { value: '2–3', label: 'Gemini calls per report', note: 'Research, the report, and sometimes a second look' },
   { value: '3', label: 'Map data sources', note: 'Overpass, U.S. Census, Nominatim' },
   { value: '0', label: 'Accounts or databases', note: 'Close the tab and it’s gone' },
   { value: '1', label: 'Node server', note: 'Serves the app and the API' },
@@ -18,17 +18,17 @@ const PIPELINE = [
   },
   {
     title: 'Pin and map facts',
-    text: 'You confirm the exact spot. The server looks up the nearest road and route number, city limits and county, the campus, and mapped streetlights.',
+    text: 'You confirm the exact spot. The server looks up the nearest road and route number, city limits and county, the campus, and mapped streetlights. When Overpass is slow or down, the road, route number, and campus come from U.S. Census TIGER data.',
     tags: ['Leaflet', 'Overpass', 'U.S. Census', 'Nominatim'],
   },
   {
     title: 'Research',
-    text: 'Gemini reads your note, the map facts, and the photo if you added one, then searches official city, county, state, campus, and utility sites.',
-    tags: ['Gemini', 'Google Search grounding', 'URL context'],
+    text: 'Gemini reads your note, the map facts, and the photo if you added one, then searches official city, county, state, campus, and utility sites. The page shows each step as the server works on it.',
+    tags: ['Gemini', 'Google Search grounding', 'URL context', 'Server-Sent Events'],
   },
   {
     title: 'Check every source',
-    text: 'The server opens each cited page itself. Links that don’t load are dropped, quotes must match word for word, and contacts must be published there.',
+    text: 'The server opens each cited page itself. Links that don’t load are dropped, quotes must match word for word, and contacts must be published there. If none of the office’s official pages load (some sites turn our server away), one more search looks for another official site that names the office.',
     tags: ['Node.js', 'Zod'],
   },
   {
@@ -51,6 +51,8 @@ const LAYERS: { title: string; summary: string; items: [string, string][] }[] = 
       ['altcha-lib in a Web Worker', 'Solves the self-hosted proof-of-work bot check without freezing the page'],
       ['DOMPurify', 'Cleans Google’s search suggestions before they’re shown'],
       ['Plain CSS, Lucide icons', 'Public Sans and Big Shoulders, self-hosted'],
+      ['Service worker', 'Keeps the page, code, and fonts on your device so it opens fast, even offline; never your report'],
+      ['Playwright + axe-core', 'End-to-end, keyboard, and accessibility tests of the whole report in Chromium, phone and desktop sizes'],
     ],
   },
   {
@@ -60,6 +62,7 @@ const LAYERS: { title: string; summary: string; items: [string, string][] }[] = 
       ['Node.js 24 + Express 5', 'The API, written in TypeScript and run with tsx'],
       ['Zod 4', 'Checks every request and the shape of the AI’s report'],
       ['express-rate-limit', 'Per-visitor limits on reports and lookups'],
+      ['Server-Sent Events', 'Streams each step of a report to the page while the server works'],
       ['altcha-lib', 'Issues and verifies single-use bot-check challenges'],
       ['node:test', 'Offline tests for the API, map facts, research checks, and the email builder'],
     ],
@@ -72,6 +75,7 @@ const LAYERS: { title: string; summary: string; items: [string, string][] }[] = 
       ['Google Search grounding', 'Finds official pages for the exact spot'],
       ['URL context', 'Reads those pages during the research call'],
       ['Structured output', 'A second call with no tools returns JSON that matches a Zod schema'],
+      ['Second look', 'When none of an office’s official pages load, one more search for another official site that names it'],
     ],
   },
   {
@@ -79,8 +83,9 @@ const LAYERS: { title: string; summary: string; items: [string, string][] }[] = 
     summary: 'Open, public sources, used as routing clues rather than proof.',
     items: [
       ['Overpass API', 'Road, route number, campus, and streetlights with their operator'],
-      ['U.S. Census geocoder', 'Whether the pin is inside city limits, and the county'],
-      ['Nominatim', 'Address search, reverse lookup, and backup map facts'],
+      ['U.S. Census geocoder', 'Whether the pin is inside city limits, the county, and backup address search'],
+      ['U.S. Census TIGERweb', 'Nearest road, route number, and campus when Overpass is slow or down'],
+      ['Nominatim', 'Address search, reverse lookup, and a last-resort campus lookup'],
       ['OpenStreetMap tiles', 'The map itself'],
     ],
   },

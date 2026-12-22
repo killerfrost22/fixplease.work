@@ -50,8 +50,9 @@ const FLOWS: { who: string; what: string; detail: ReactNode }[] = [
   },
   {
     who: 'U.S. Census Bureau',
-    what: 'The pin’s coordinates.',
-    detail: 'Our server asks the Census geocoder whether the pin is inside city limits, and which county it’s in.',
+    what: 'The pin’s coordinates, and the address you type if OpenStreetMap’s search isn’t answering.',
+    detail:
+      'Our server asks the Census geocoder whether the pin is inside city limits and which county it’s in, and the Census TIGERweb map service for the nearest road and any college campus at the pin. When OpenStreetMap’s address search is down, the address you type goes to the Census geocoder instead.',
   },
   {
     who: 'Fix Please',
@@ -132,6 +133,14 @@ export function PrivacyPage() {
               <p>
                 You send it, from your own account. It includes a Google Maps link to the pin you confirmed, so the office
                 can find the spot. Fix Please never sends anything for you.
+              </p>
+            </li>
+            <li className="rule">
+              <h3>The site itself</h3>
+              <p>
+                Your browser keeps a copy of this site’s page, code, and fonts so it opens faster, even offline. Nothing
+                from your report is kept: no photo, pin, note, or answer. Clearing this site’s data in your browser
+                removes the copy.
               </p>
             </li>
           </ol>

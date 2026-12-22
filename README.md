@@ -39,6 +39,7 @@ Fix Please does not store reports or send anything on the user's behalf. There a
     - Photo metadata and the pin give an estimate of where the issue is. Map facts for the pin (road and route number, campus, mapped streetlights and operator, municipality or county) come from OpenStreetMap, Overpass, and the Census.
     - The description gives additional context about what and where the issue is.
     - Gemini uses Google Search grounding and URL context to find the responsible body and its published contact information.
+    - If none of that office's official pages load (some county sites turn our server away), one more search looks for another official site that names the office.
 3. **Shows how sure it is.** The app returns a result that names the responsible office, explains why, and shows how confident it is ("Confirmed on an official site", "Best match. Worth a quick check.", or "We couldn't identify the office", which shows only the map facts). Contacts link to their sources, and "Before you send" warnings flag anything the user should know.
 4. **Drafts the email.** The app drafts an editable email (To, Subject, Message). The subject starts with "Repair request:". The message leads with what's broken, where, the exact spot, and a Google Maps link to the pin, then the description. Gemini reads the note for what's broken, where exactly it is, and who may own it, so the email describes the problem and the exact spot in its words and greets the office the research found (if it found one), instead of pasting the note in. Only when a report has no photo and Gemini's description had to be removed does the note itself stand in. The user opens it in Gmail (the app on iPhone, the website on a computer) or their default mail app, with To, subject, and message filled in, and attaches the photo there. On a computer they can also download it as an `.eml` file with the photo attached, or copy it.
 5. **Resists bots.** As many requests as possible should come from real people, so there is a self-hosted ALTCHA proof-of-work check, rate limits, and a same-origin check.
@@ -73,7 +74,7 @@ Orange boxes are your steps. Everything between them happens on the server, whic
 1. **Snap, or skip it.** The photo is shrunk on the device and its hidden metadata is stripped. If it has GPS, we use it to suggest the spot. Saw it while driving? Choose "Report without a photo" once you've parked; then the note in step 3 is required, because it's the only description of the problem.
 2. **Pin.** Photo location, "I'm standing here", address search, or tap the map. You confirm the pin.
 3. **Tell us more.** One free-text box: where exactly it is and what you noticed. This is often what separates "the city" from "the state highway department" or "the power company". Gemini treats it as clues (what's broken, where exactly, who may own it), and the email uses that reading rather than your words pasted in.
-4. **Find who fixes it.** The server pulls map facts for the pin: the nearest road and its route number, whether you're inside a city, town, or township (U.S. Census), the campus you're on and its website, and mapped streetlights and who runs them (OpenStreetMap via Overpass, with Nominatim as the fallback when Overpass is overloaded). Gemini then reads the photo and searches official city, county, state, campus, and utility sites. A second Gemini call turns that research into a structured report while the server loads the pages it cites. With the default model (`gemini-3.6-flash`), a full test report took 22 seconds from tap to result; the server gives up after 45.
+4. **Find who fixes it.** The server pulls map facts for the pin: the nearest road and its route number, whether you're inside a city, town, or township (U.S. Census), the campus you're on and its website, and mapped streetlights and who runs them (OpenStreetMap via Overpass). When Overpass is slow or down, the road, route number, and campus come from U.S. Census TIGER data instead, and Nominatim is the last resort for the campus. Gemini then reads the photo and searches official city, county, state, campus, and utility sites. A second Gemini call turns that research into a structured report while the server loads the pages it cites, and a third runs only when none of the office's official pages load (see below). The page shows each step as the server works on it. With the default model (`gemini-3.6-flash`), a full test report took 22 seconds from tap to result; the server gives up after 45.
 5. **Send.** Save the photo, open the email in Gmail or your mail app (To, subject, and message are filled in), pick the account you send from, then attach the photo. Mail links can't carry a file, and Gmail drops a draft that switches accounts after a photo is attached, so the photo goes in last. On a computer you can instead download the email as an `.eml` file with the photo attached. We never send anything for you.
 
 ### Why you can trust the result
@@ -82,6 +83,7 @@ Orange boxes are your steps. Everything between them happens on the server, whic
 - "Confirmed on an official site" means the sentence that proves who covers this road or asset was found word for word on an official page we loaded. "Best match. Worth a quick check." needs at least one official page we loaded, and its reason is hedged ("appears to", "likely") instead of stated as fact: Gemini writes both versions, and the server picks the hedged one when no loaded page proves it. With neither, the result says we couldn't identify the office and shows only the map facts. We never make up an office name.
 - An email address or phone number only shows up if it's published on an official page we read, and an email must be a repair or service inbox on the office's own domain (e.g. `streetmaintenance@city.gov`). Personal, press, HR, and webmaster addresses are never picked. Contact details and links the model writes into its own text are removed unless they're the checked ones. Many cities only take reports through a web form, so the result often links to that form and leaves the email's To line for you.
 - If Gemini refuses an answer for repeating web text too closely, the server retries once without quotes. That result can be at most "best match".
+- If research names an office but none of its official pages load (Prince George's County's website answers our server with HTTP 403), one more Gemini call with Google Search looks for other official government sites that name the office, such as a state manual or a state agency. It gets the office's name, the problem type, and where the pin is, never the photo or the note. The server loads only the pages Google returns on government or university sites, never retries a site that turned it away (nor its subdomains, copies on other hosts, caches, or archives), and counts a page only if it names the office. The result says the office's own site didn't load and to check it before sending. Emails from those pages pass the usual checks and can't be that other site's own inbox; phone numbers aren't taken from them.
 
 ## Pilot: Greenbelt Station
 
@@ -91,7 +93,7 @@ Orange boxes are your steps. Everything between them happens on the server, whic
 |---|---|---|
 | Where you can pin | Anywhere | Inside a 400 m circle around Greenbelt Station (39.00144, −76.91652). A pin outside it can't be confirmed, and the server refuses it (`OUTSIDE_PILOT_AREA`). Address search returns only places inside the circle. |
 | Who the email goes to | The office the research finds | The Greenbelt Station Master Association, for every report |
-| Gemini | Two calls, with Google Search | One call, without Google Search, that reads the problem from the photo and note. The pin and map facts aren't sent to Gemini. |
+| Gemini | Two calls with Google Search, three when none of the office's official pages load | One call, without Google Search, that reads the problem from the photo and note. The pin and map facts aren't sent to Gemini. |
 | Contact | Published on an official page the server loaded | `greenhoa@ciramail.com`, shown only if the association's [community information page](https://www.greenbeltstation.net/community-information/) lists it when the server loads that page during the report. Otherwise the To line stays empty and a warning says why. |
 | Result | "Confirmed", "Best match", or "We couldn't identify the office" | A "Greenbelt Station pilot" stamp, and the reason says we didn't look up which office maintains the exact spot. |
 | Link previews | The main title and share image | Its own title, description, canonical URL, and `public/og-gbs.png` (`server/pilot-shell.ts`) |
@@ -168,18 +170,23 @@ Demoing on shared venue Wi-Fi? Everyone shows up as one address, so raise `RESEA
 ```
 server/                    Express API (run with tsx)
   index.ts                 Entry: loads .env, wires the real services, listens on HOST:PORT
-  app.ts                   Routes, rate limits, same-origin check, captcha check, serves dist/ in production
+  app.ts                   Routes, rate limits, same-origin check, captcha check, report progress as Server-Sent
+                           Events, serves dist/ in production
   pilot-shell.ts           A pilot host's app shell: its own title, description, and share image
-  config.ts                Reads PORT, HOST, TRUST_PROXY, RESEARCH_RATE_LIMIT
+  config.ts                Reads PORT, HOST, TRUST_PROXY, RENDER, RESEARCH_RATE_LIMIT
   captcha.ts               Self-hosted ALTCHA proof-of-work challenges, single-use
   validation.ts, errors.ts Request parsing and the { error, code } error type
   geo/                     Map facts and address lookup
     nominatim.ts           Search and reverse lookup, one request per second, cached
     overpass.ts            Nearest road and route number, campus, street lamps; 60 s backoff after a failure
     census.ts              U.S. Census: incorporated city or unincorporated county
-    context.ts             Runs all three in parallel (9 s cap), Nominatim as the fallback
+    tigerweb.ts            U.S. Census TIGERweb: nearest road, route number, and campus, when Overpass can't answer
+    census-search.ts       Census geocoder address search, used when Nominatim is down
+    context.ts             Runs them all in parallel, one lookup per spot shared by the pin step and the report;
+                           hands over the facts it has when the report stops waiting
   research/                Who fixes it
-    pipeline.ts            Map facts → Gemini research → structured report → page checks → result
+    pipeline.ts            Map facts → Gemini research → structured report → page checks → second look if
+                           needed → result
     gemini.ts              Gemini Interactions API calls; provider errors mapped to safe messages
     prompt.ts, schema.ts   Research and format prompts; Zod schema for the report
     fetch-page.ts          Loads cited pages safely (public addresses only, size and time limits)
@@ -198,12 +205,14 @@ src/                       React app
   dev/                     Scene harness for design review: ?scene=<name> in dev only, absent from builds
 shared/types.ts            Types shared by the server and the app
 shared/pilots.ts           Pilot sites: subdomain, area circle, partner and the page that publishes its inbox
-public/                    Favicon, app icons, web app manifest, share image
+public/                    Favicon, app icons, web app manifest, share image, service worker (sw.js)
+e2e/                       Playwright end-to-end tests and their offline test server (fixtures, no key needed)
+playwright.config.ts       Chromium at phone (375 px) and desktop (1440 px) sizes
 docs/                      Model benchmark write-up, README screenshots, and other docs
 benchmarks/gemini-models/  Model benchmark script, test photos, and raw results
 submission/                Devpost write-up, demo video script, thumbnail; video/ is the Remotion photo video
 TODO.md                    Feature roadmap
-.github/workflows/ci.yml   CI: install, test, and build on pushes to main and pull requests
+.github/workflows/ci.yml   CI: unit tests and build, then end-to-end tests, on pushes to main and pull requests
 ```
 
 ## Tests
@@ -218,7 +227,16 @@ npm run build     # type check + production build into dist/
 
 Tests sit next to the code they test as `*.test.ts`: server tests under `server/`, shared ones under `shared/`, client tests in `src/lib/`.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, and `npm run build` on every push to `main` and every pull request.
+End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes: the report with and without a photo (checking the uploaded photo has no metadata left), the whole flow by keyboard, Cancel, the offline banner, axe on every page and step, and the service worker. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
+
+```sh
+npx playwright install chromium   # once
+npm run build && npm run e2e
+# or leave dist/ alone:
+npx vite build --outDir /tmp/fp && E2E_DIST_DIR=/tmp/fp npm run e2e
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, and `npm run build` on every push to `main` and every pull request, and an `e2e` job runs the end-to-end tests against the build. When they fail, it uploads the Playwright report and traces.
 
 ### Design review
 
@@ -247,12 +265,29 @@ Any host that runs one long-lived Node process works (Render, Railway, Fly.io, a
 | `GEMINI_API_KEY` | Required. Server-side only. Search grounding needs a billed Google AI project. |
 | `GEMINI_MODEL` | Defaults to `gemini-3.6-flash`. See the [model benchmark](docs/gemini-model-benchmark.md) for why, and how other models compare. |
 | `PORT`, `HOST` | Where the server listens (defaults `8787`, `127.0.0.1`). Use `HOST=0.0.0.0` on most hosts. |
-| `TRUST_PROXY` | Set to the number of proxies in front of the app (usually `1`) so rate limits see real visitor IPs instead of the proxy's. |
+| `TRUST_PROXY` | Set to the number of proxies in front of the app (usually `1`) so rate limits see real visitor IPs instead of the proxy's. On Render, rate limits use Cloudflare's visitor address instead (see [Render](#render)). |
 | `RESEARCH_RATE_LIMIT` | Reports per visitor IP per 15 minutes (default 5). Raise it for a demo on shared Wi-Fi. |
 | `GEOCODER_USER_AGENT` | Contact info sent to OpenStreetMap services, which their usage policy requires. Defaults to `FixPlease/2.0 (+https://fixplease.work)`; a fork should set its own. |
-| `NOMINATIM_BASE_URL` | Point at your own geocoder for real traffic. Also used for the campus lookup when Overpass fails. |
-| `OVERPASS_URL` | Overpass instance for road, campus, and streetlight facts. The public one is often overloaded; the server backs off for 60 s after a failure. |
+| `NOMINATIM_BASE_URL` | Point at your own geocoder for real traffic. Also the last-resort campus lookup. When it's down, street-address search and pin labels fall back to the U.S. Census. |
+| `OVERPASS_URL` | Overpass instance for road, campus, and streetlight facts. The public one is often overloaded; the server backs off for 60 s after a failure, and U.S. Census TIGER data stands in for the road, route number, and campus (not streetlights). |
 | `CAPTCHA_SECRET` | Optional stable signing secret for the bot check. |
+
+### Render
+
+fixplease.work is one Render web service (Node runtime) that deploys automatically on every push to `main`. To set one up:
+
+| Setting | Value |
+|---|---|
+| Build command | `npm ci && npm run build` |
+| Start command | `npm start` |
+| Health check path | `/api/health` |
+| Instances | 1. The bot check's single-use state and the rate limits live in memory. |
+| Node | Render reads `engines.node` in `package.json` (`>=24`, so it picks the newest release). Set `NODE_VERSION` to pin one. |
+| Environment | `GEMINI_API_KEY`, `HOST=0.0.0.0`, and a `GEOCODER_USER_AGENT` with your contact. Don't set `PORT`: Render sets it. |
+
+Every request reaches a Render service through Cloudflare, which puts the visitor's address in `CF-Connecting-IP` and refuses requests that already carry that header, so visitors can't forge it. Render sets `RENDER=true` on every service, and when it's set the rate limits key on that header. `TRUST_PROXY` only matters if the header is missing.
+
+To check the limits after a deploy, request <https://fixplease.work/api/locations/search?q=ab> a few times and compare the `pk` in the `RateLimit-Policy` response header. It should stay the same on every request and equal `base64(first 12 hex characters of sha256(your IP))`; a spoofed `X-Forwarded-For` header must not change it.
 
 ### Pilot subdomain
 
@@ -269,7 +304,8 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 
 - No accounts, no database, no analytics. Reports live in the page and are gone when you close it.
 - The resized photo (if you add one), pin, and note go to Google Gemini. Requests use `store: false`, but Google keeps search-grounded requests for up to 30 days under its API terms.
-- Map tiles and address lookups come from OpenStreetMap.
+- Map tiles and address lookups come from OpenStreetMap. The pin's coordinates also go to the U.S. Census Bureau (city limits, county, nearest road, campus), and a typed address goes there only when OpenStreetMap's search is down.
+- Your browser keeps a copy of the site's page, code, and fonts (a service worker) so it opens faster and offline. Nothing from a report is stored.
 - The bot check is a self-hosted proof of work (ALTCHA) that runs quietly in the browser.
 
 **Not for emergencies.** If someone is hurt, or wires are down, call your local emergency number.
@@ -280,10 +316,10 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 |---|---|
 | `GET /api/health` | Whether the Gemini key is configured. |
 | `GET /api/captcha/challenge` | Single-use proof-of-work challenge. |
-| `GET /api/locations/search?q=` | Address search. On a pilot host, only places inside the pilot's circle. |
+| `GET /api/locations/search?q=` | Address search. On a pilot host, only places inside the pilot's circle. When Nominatim is down, street addresses fall back to the U.S. Census geocoder. |
 | `GET /api/locations/reverse?lat=&lon=` | Address for a pin. |
 | `GET /api/locations/context?lat=&lon=` | Map facts for a pin (road, route number, campus, city limits, streetlights). |
-| `POST /api/investigate` | `{ photoDataUrl, location, details }` plus the `X-Captcha-Token` header returns who fixes it, the evidence, and contacts. `photoDataUrl` may be `null` (no photo); then `details` must be at least 5 characters, or the error is `DETAILS_REQUIRED`. On a pilot host, a pin outside the pilot's circle is `OUTSIDE_PILOT_AREA`. |
+| `POST /api/investigate` | `{ photoDataUrl, location, details }` plus the `X-Captcha-Token` header returns who fixes it, the evidence, and contacts. `photoDataUrl` may be `null` (no photo); then `details` must be at least 5 characters, or the error is `DETAILS_REQUIRED`. On a pilot host, a pin outside the pilot's circle is `OUTSIDE_PILOT_AREA`. With `Accept: text/event-stream`, it streams a `progress` event as each step starts and ends, then one `result` (the report) or `error` (`{ error, code }`); failures before the research starts are still plain JSON errors. `ReportProgress` in `shared/types.ts`. |
 
 Errors are always `{ error, code }`. Shared types live in `shared/types.ts`.
 
@@ -301,6 +337,7 @@ These terms mean the same thing in the code, the UI, and this README.
 | _model-named page_ | A page Gemini names that Google Search didn't return. It counts only if it is on a government or university domain, on a site search already returned, or on the campus's own website, and it loads during the report. |
 | _repair inbox_ | The fallback when the email Gemini found can't be verified: a repair or service address on the office's own domain, published on an official page the server loaded. |
 | _recitation retry_ | When Gemini blocks an answer for repeating web text too closely, the server asks once more without quotes. The result is at most `best_match`. |
+| _second look_ | When research names an office but none of its official pages load, one more Gemini call with Google Search for another official site that names the office. Only government or university pages Google returns count, and only if they name the office. `secondLook` in `server/research/pipeline.ts`. |
 | _search suggestions_ | Google's search suggestion chips (`searchSuggestionsHtml`). The Gemini API terms require showing them as Google sends them, so the app never restyles their HTML or CSS. |
 | _scene_ | A frozen UI state for design review, opened with `?scene=<name>` in dev builds only. Listed in `src/dev/scenes.ts`. |
 
@@ -335,9 +372,11 @@ GullHacks rules allow public frameworks if we credit them. Fix Please is built o
 | [ALTCHA](https://altcha.org) (`altcha-lib`) | Self-hosted proof-of-work bot check | MIT |
 | [Lucide](https://lucide.dev) (`lucide-react`) | Icons | ISC |
 | [Public Sans](https://public-sans.digital.gov) and [Big Shoulders](https://github.com/xotypeco/big_shoulders) via [Fontsource](https://fontsource.org) | Body and display type, self-hosted | OFL-1.1 |
+| [Playwright](https://playwright.dev), [axe-core](https://github.com/dequelabs/axe-core) (`@axe-core/playwright`) | End-to-end and accessibility tests (development only) | Apache-2.0, MPL-2.0 |
 
 Data and services:
 
 - Map tiles, addresses, roads, campuses, and streetlights: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL), via the OpenStreetMap tile server, [Nominatim](https://nominatim.org), and the [Overpass API](https://overpass-api.de).
-- City limits and counties: [U.S. Census Bureau Geocoder](https://geocoding.geo.census.gov).
+- City limits, counties, and backup address search: [U.S. Census Bureau Geocoder](https://geocoding.geo.census.gov).
+- Roads, route numbers, and campuses when Overpass is down: [U.S. Census Bureau TIGERweb](https://tigerweb.geo.census.gov) (TIGER/Line data, public domain).
 - Photo reading and research: [Google Gemini API](https://ai.google.dev) with Google Search grounding and URL context.
