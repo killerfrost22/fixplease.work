@@ -27,12 +27,30 @@ jobs:
       # Type check and production build; also prints the bundle sizes for the JS budget in AGENTS.md.
       - run: npm run build
 
+  # The Playwright version package-lock.json installs, so the e2e job runs in the image with the matching browsers.
+  playwright-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
+
   # The report flow, keyboard use, axe, and the service worker in Chromium (phone and desktop) and WebKit (iPhone),
   # against the production build. The test server answers with fixtures, so no key is needed and the tests never reach
   # the internet.
   e2e:
+    needs: playwright-version
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Microsoft's Playwright image has the browsers and every library they need, so nothing comes from apt: WebKit's
+    # libraries are about 200 packages, and a slow Ubuntu mirror once held their install past the time limit.
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
+      # Shared memory for Chromium, and the pilot host the tests open (no resolver in the container knows *.localhost).
+      options: --ipc=host --add-host=gbs.localhost:127.0.0.1
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -40,7 +58,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium webkit
       - run: npm run build
       - run: npx tsc --noEmit -p e2e
       - run: npm run e2e

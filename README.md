@@ -237,7 +237,7 @@ npm run build && npm run e2e
 npx vite build --outDir /tmp/fp && E2E_DIST_DIR=/tmp/fp npm run e2e
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, and `npm run build` on every push to `main` and every pull request, and an `e2e` job runs the end-to-end tests against the build. When they fail, it uploads the Playwright report and traces.
+GitHub Actions (`.github/workflows/ci.yml`) runs `npm ci`, `npm test`, and `npm run build` on every push to `main` and every pull request, and an `e2e` job runs the end-to-end tests against the build, in Microsoft's Playwright image for the version in `package-lock.json` (browsers and their libraries come with it). When they fail, it uploads the Playwright report and traces.
 
 ### Design review
 
