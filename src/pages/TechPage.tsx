@@ -93,7 +93,7 @@ const TRUST = [
   },
   {
     title: '“Confirmed” means proven',
-    text: 'The sentence that shows who covers the road or asset must appear word for word on an official page. Anything less is labelled “Best match.”',
+    text: 'The sentence that shows who covers the road or asset must appear word for word on an official page. Anything less is labelled “Best match,” with its reason worded as likely, not certain.',
   },
   {
     title: 'Real contacts only',

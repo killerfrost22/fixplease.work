@@ -60,6 +60,7 @@ function draft(overrides: Partial<Draft> = {}): Draft {
     organization: 'City of Example',
     department: 'Department of Public Works',
     reason: 'The city maintains streets inside its limits.',
+    hedgedReason: 'The city likely maintains streets inside its limits.',
     coverageQuote: QUOTE,
     coverageSource: 'S1',
     reportingPage: null,
@@ -238,6 +239,7 @@ describe('investigate pipeline', () => {
     assert.equal(result.responsibility.verdict, 'best_match');
     assert.equal(result.responsibility.evidence, null);
     assert.equal(result.responsibility.organization, 'City of Example');
+    assert.equal(result.responsibility.reason, 'The city likely maintains streets inside its limits.', 'unproven, so hedged');
     assert.ok(result.warnings.some((w) => w.startsWith('Best match. Worth a quick check')));
   });
 

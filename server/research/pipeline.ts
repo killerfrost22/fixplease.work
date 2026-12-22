@@ -406,8 +406,10 @@ async function investigateWithin(
     urls: [...sources.map((source) => source.url), ...(evidence ? [evidence.url] : []), ...(reportingPage ? [reportingPage.url] : [])],
   };
   const scrub = (text: string | null) => (text ? scrubFreeText(text, verified, { allowPhotoMentions: hasPhoto }) : null);
-  const reason =
-    scrub(draft.reason) ?? (evidence ? REASON_CONFIRMED_NEUTRAL : REASON_BEST_MATCH_NEUTRAL);
+  // Without proof on a loaded page, the reason must not sound certain, so a best match gets the hedged wording.
+  const reason = evidence
+    ? (scrub(draft.reason) ?? REASON_CONFIRMED_NEUTRAL)
+    : (scrub(draft.hedgedReason) ?? REASON_BEST_MATCH_NEUTRAL);
   return {
     issue: scrubbedIssue(draft.issue, scrub),
     responsibility: organization

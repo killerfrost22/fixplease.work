@@ -134,8 +134,10 @@ export function formatInstruction(hasPhoto: boolean): string {
 - coverageQuote: copy the sentence exactly, character for character, without the surrounding quotation marks.
 - For coverageSource, reportingPage, officialWebsite, emailSource, phoneSource, and sources: use the source ID (like "S2") when the page is in the source list; otherwise copy the exact URL written in the brief.
 ${ISSUE_RULES}
-- Keep email addresses, phone numbers, and URLs out of reason, department, and every issue field. They belong only in email, phone, and the source fields.
-- issue.title is short and plain. reason is written to the reader as "you", one to three sentences, and claims no more certainty than the brief.
+- Keep email addresses, phone numbers, and URLs out of reason, hedgedReason, department, and every issue field. They belong only in email, phone, and the source fields.
+- issue.title is short and plain.
+- reason and hedgedReason speak to the resident who is reporting the problem: "you" is always the resident, never the office. Name the office in the third person. One to three sentences each.
+- reason claims no more certainty than the brief. hedgedReason says the same thing as likely, not proven ("likely", "appears to"): the app shows it instead of reason when no official page it loaded proves that this office covers the spot.
 ${hasPhoto ? LIGHT_RULES.withPhoto : LIGHT_RULES.noteOnly}`;
 }
 

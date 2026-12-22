@@ -58,7 +58,14 @@ const sharedFields = {
   department: z.string().nullable().describe('The division or department inside that office, name only; null if unknown.'),
   reason: z
     .string()
-    .describe('Why this office, written to "you", 1-3 plain sentences. No certainty the brief lacks. No email addresses, phone numbers, or URLs.'),
+    .describe(
+      'Why this office, 1-3 plain sentences to the resident reporting the problem ("you" is the resident, never the office). No certainty the brief lacks. No email addresses, phone numbers, or URLs.',
+    ),
+  hedgedReason: z
+    .string()
+    .describe(
+      'The same reason worded as likely, not proven ("likely", "appears to"), shown when no official page proves this office covers the spot. Same rules as reason.',
+    ),
   coverageQuote: z
     .string()
     .nullable()
