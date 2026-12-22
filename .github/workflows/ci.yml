@@ -26,3 +26,29 @@ jobs:
       - run: npm test
       # Type check and production build; also prints the bundle sizes for the JS budget in AGENTS.md.
       - run: npm run build
+
+  # The report flow, keyboard use, axe, and the service worker in Chromium (phone and desktop), against the production
+  # build. The test server answers with fixtures, so no key is needed and the tests never reach the internet.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npx tsc --noEmit -p e2e
+      - run: npm run e2e
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          # The HTML report, plus a trace of every failed test (open with `npx playwright show-trace`).
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14

@@ -1,0 +1,138 @@
+import exifr from 'exifr';
+import type { InvestigationRequest } from '../shared/types.js';
+import { OFFICE, OFFICE_EMAIL, SPOT, SPOT_LABEL } from './data';
+import { CAMERA_MAKE, jpegMarkers, withExif } from './exif';
+import { NO_RESEARCH_URL } from './harness';
+import {
+  composeWithoutPhoto,
+  confirmPin,
+  expect,
+  investigating,
+  NOTE,
+  placePinByCoordinates,
+  RESULT_WAIT,
+  sendButton,
+  startWithoutPhoto,
+  test,
+  writeNote,
+} from './test';
+
+test('a report without a photo ends with the office, its sources, and the email filled in', async ({ page }) => {
+  await startWithoutPhoto(page);
+  await expect(page.getByText('No photo.')).toBeVisible();
+  await placePinByCoordinates(page);
+  await expect(page.getByText('From the coordinates you entered')).toBeVisible();
+  await confirmPin(page);
+  await writeNote(page);
+  await sendButton(page).click();
+
+  await expect(investigating(page)).toBeVisible();
+  const result = page.getByRole('region', { name: OFFICE });
+  await expect(result.getByRole('heading', { name: OFFICE })).toBeFocused(RESULT_WAIT);
+  await expect(result.getByText('Confirmed on an official site')).toBeVisible();
+
+  const sources = result.getByRole('region', { name: 'How we know' });
+  await expect(sources.getByRole('link', { name: 'District 3 maintenance' })).toHaveAttribute(
+    'href',
+    'https://roads.example.org/maintenance/district-3',
+  );
+  await expect(sources.getByRole('link', { name: 'Contact the district office' })).toBeVisible();
+
+  await expect(result.getByRole('textbox', { name: 'To', exact: true })).toHaveValue(OFFICE_EMAIL);
+  await expect(result.getByRole('textbox', { name: 'Subject' })).toHaveValue(/^Repair request: Pothole in the eastbound lane near /);
+  const message = result.getByRole('textbox', { name: 'Message' });
+  await expect(message).toHaveValue(/^Hello District 3 Maintenance,/);
+  await expect(message).toHaveValue(new RegExp(`Map: .*${SPOT.latitude}`));
+  // Without a photo, nothing in the answer or the email may mention one.
+  await expect(message).not.toHaveValue(/photo/i);
+  await expect(result).not.toContainText(/photo/i);
+});
+
+test('photo GPS suggests a pin the user confirms, and the photo is sent without its metadata', async ({ page }) => {
+  await page.goto('/');
+  // The browser draws the photo; the test adds a phone's EXIF (camera, time, GPS at the spot).
+  const drawn = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 600;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#4a4d50';
+    context.fillRect(0, 0, 800, 600);
+    context.fillStyle = '#1d1e1f';
+    context.beginPath();
+    context.ellipse(420, 320, 200, 110, -0.2, 0, Math.PI * 2);
+    context.fill();
+    return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+  });
+  const photo = withExif(Buffer.from(drawn, 'base64'), SPOT);
+  expect(await exifr.gps(photo)).toEqual({ latitude: expect.closeTo(SPOT.latitude, 6), longitude: expect.closeTo(SPOT.longitude, 6) });
+
+  const reverse = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/locations/reverse');
+  const chooser = page.waitForEvent('filechooser');
+  // Phones offer the camera or the library; a desktop offers a file picker.
+  await page.getByRole('button', { name: /^(From your library|Choose a photo)$/ }).click();
+  await (await chooser).setFiles({ name: 'pothole.jpg', mimeType: 'image/jpeg', buffer: photo });
+
+  await expect(page.getByText('This photo has a location. We’ll suggest that spot; you confirm it.')).toBeVisible();
+  // The suggestion is a pin at the photo's GPS, waiting for the user: not confirmed, and the note still locked.
+  const query = new URL((await reverse).url()).searchParams;
+  expect(Number(query.get('lat'))).toBeCloseTo(SPOT.latitude, 6);
+  expect(Number(query.get('lon'))).toBeCloseTo(SPOT.longitude, 6);
+  await expect(page.getByText('From your photo’s location')).toBeVisible();
+  await expect(page.getByText('Check it’s right before you confirm.')).toBeVisible();
+  await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+  await expect(page.getByText('Then, add a clue if you have one.')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: /Where exactly/ })).toHaveCount(0);
+
+  await confirmPin(page);
+  await page.getByRole('textbox', { name: /Where exactly/ }).fill('Eastbound lane.');
+  const posted = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/investigate'));
+  await sendButton(page).click();
+
+  const body = (await posted).postDataJSON() as InvestigationRequest;
+  expect(body.location.latitude).toBeCloseTo(SPOT.latitude, 6);
+  expect(body.location.longitude).toBeCloseTo(SPOT.longitude, 6);
+  expect(body.photoDataUrl).toMatch(/^data:image\/jpeg;base64,/);
+  const sent = Buffer.from(body.photoDataUrl!.split(',')[1], 'base64');
+  expect(jpegMarkers(sent)).not.toContain(0xe1);
+  expect(await exifr.parse(sent)).toBeUndefined();
+  expect(await exifr.gps(sent)).toBeUndefined();
+  expect(sent.includes(CAMERA_MAKE)).toBe(false);
+
+  const result = page.getByRole('region', { name: OFFICE });
+  await expect(result.getByRole('heading', { name: OFFICE })).toBeVisible(RESULT_WAIT);
+  await expect(result.getByRole('textbox', { name: 'Message' })).toHaveValue(/I've attached a photo\./);
+  await expect(result.getByRole('button', { name: 'Save photo' })).toBeVisible();
+});
+
+test('Cancel while the lookup runs goes back to the form and keeps the pin and note', async ({ page }) => {
+  await composeWithoutPhoto(page);
+  // Hold the report request, so Cancel always lands while the lookup is still running.
+  const held = page.waitForRequest('**/api/investigate');
+  await page.route('**/api/investigate', () => {});
+  await sendButton(page).click();
+  await expect(investigating(page)).toBeVisible();
+  await held;
+
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('status').filter({ hasText: /^Cancelled\. Nothing was kept\./ })).toHaveText(
+    'Cancelled. Nothing was kept. Your pin and note are still here.',
+  );
+  await expect(investigating(page)).toHaveCount(0);
+  await expect(sendButton(page)).toBeFocused();
+  await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'What’s broken, and where exactly?' })).toHaveValue(NOTE);
+});
+
+test('with research not configured, the page says so and the send button stays off', async ({ page }) => {
+  await startWithoutPhoto(page, `${NO_RESEARCH_URL}/`);
+  const banner = page.getByRole('status').filter({ hasText: 'Report lookup is offline right now.' });
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('You can still pin the spot and write your note');
+
+  await placePinByCoordinates(page);
+  await confirmPin(page);
+  await writeNote(page);
+  await expect(sendButton(page)).toBeDisabled();
+  await expect(page.getByText('Report lookup is offline right now. Try again later.')).toBeVisible();
+});
