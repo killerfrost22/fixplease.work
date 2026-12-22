@@ -44,17 +44,6 @@
   opacity: 0.8;
 }
 
-.pin-map-failed {
-  position: absolute;
-  inset: auto var(--space-3) var(--space-3);
-  z-index: 600;
-  padding: var(--space-3);
-  border-radius: var(--radius-2);
-  background: var(--card);
-  border: 1.5px solid var(--warn);
-  font-size: var(--step--1);
-}
-
 .pin-map-tools {
   display: flex;
   flex-wrap: wrap;
@@ -143,6 +132,14 @@
   background: var(--paint);
   color: var(--ink);
   transform: scale(1.35);
+}
+
+/* From a fanned-out marker to the result's real spot. Beats the stroke attributes Leaflet writes on the path. */
+.cand-leader {
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-opacity: 1;
+  stroke-linecap: round;
 }
 
 /* ---------------------------------------------------------------- Leaflet controls, restyled */

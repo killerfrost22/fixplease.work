@@ -17,6 +17,7 @@ import {
   REPORT_PILOT_PAGE_DOWN,
   REPORT_UNIDENTIFIED,
   SEARCH_RESULTS,
+  SEARCH_RESULTS_NEAR,
   fixturePhoto,
 } from './fixtures';
 
@@ -73,6 +74,9 @@ const SCENES: Record<string, { gps?: boolean; build: SceneBuilder }> = {
   },
   'pin-results': {
     build: (photo) => ({ health: ONLINE, flow: { photo }, pinUi: { query: 'Campus Drive', results: SEARCH_RESULTS } }),
+  },
+  'pin-results-near': {
+    build: (photo) => ({ health: ONLINE, flow: { photo }, pinUi: { query: '4300 Campus Drive', results: SEARCH_RESULTS_NEAR } }),
   },
   'pin-manual': { build: (photo) => ({ health: ONLINE, flow: { photo }, pinUi: { manualOpen: true } }) },
   'no-photo': { build: () => ({ health: ONLINE, flow: { withoutPhoto: true } }) },

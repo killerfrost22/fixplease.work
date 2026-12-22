@@ -64,6 +64,14 @@ export const SEARCH_RESULTS: Place[] = [
   { ...PLACE, latitude: 39.1, longitude: -76.8, label: 'Campus Drive, Laurel, Maryland' },
 ];
 
+/** Results a few doors apart, two on the same point, so their markers would overlap without fanning out. */
+export const SEARCH_RESULTS_NEAR: Place[] = [
+  PLACE,
+  { ...PLACE, label: 'Campus Drive Garage, 4300 Campus Drive, College Park, Maryland' },
+  { ...PLACE, latitude: 38.98589, longitude: -76.94431, label: '4302 Campus Drive, College Park, Maryland' },
+  { ...PLACE, latitude: 38.98571, longitude: -76.94462, label: '4298 Campus Drive, College Park, Maryland' },
+];
+
 export const CONTEXT: LocationContext = {
   road: { name: 'Campus Drive', ref: 'MD 193', kind: 'secondary', operator: null, distanceMeters: 6 },
   campus: { name: 'Example State University', operator: null, website: 'https://campus.example.org' },

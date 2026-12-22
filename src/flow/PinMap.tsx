@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './pin-map.css';
-import { Crosshair } from 'lucide-react';
+import { Crosshair, TriangleAlert } from 'lucide-react';
 import { insideCircle } from '../../shared/pilots';
 import type { Coordinates, Place } from '../../shared/types';
 import { RING_PATH } from '../components/Mark';
@@ -23,6 +23,12 @@ interface PinMapProps {
 const OVERVIEW: L.LatLngTuple = [39.5, -98.35];
 const OVERVIEW_ZOOM = 4;
 const SPOT_ZOOM = 18;
+/** A result marker's tap target. Markers closer than this fan out so each one stays tappable. */
+const CANDIDATE_TAP_PX = 44;
+/** Keeps fanned markers far enough out that the leader line to the real spot shows past the disc. */
+const FAN_MIN_RADIUS_PX = 30;
+/** Room for the zoom buttons (top left), the attribution (bottom), and a fanned group around the results. */
+const CANDIDATE_PADDING = { paddingTopLeft: L.point(72, 48), paddingBottomRight: L.point(48, 56) };
 /** The pilot's circle as map bounds; `null` off a pilot site. */
 const PILOT_BOUNDS = PILOT ? L.latLng(PILOT.center.latitude, PILOT.center.longitude).toBounds(PILOT.radiusMeters * 2) : null;
 
@@ -32,6 +38,25 @@ const pinIcon = L.divIcon({
   iconSize: [56, 56],
   iconAnchor: [28, 28],
 });
+
+/** Indexes of points within `distance` of each other, grouped transitively, each group in ascending order. */
+function overlapGroups(points: L.Point[], distance: number): number[][] {
+  const parent = points.map((_, index) => index);
+  const root = (index: number): number => (parent[index] === index ? index : (parent[index] = root(parent[index])));
+  for (let a = 0; a < points.length; a += 1) {
+    for (let b = a + 1; b < points.length; b += 1) {
+      if (points[a].distanceTo(points[b]) < distance) parent[root(b)] = root(a);
+    }
+  }
+  const groups = new Map<number, number[]>();
+  points.forEach((_, index) => {
+    const key = root(index);
+    const group = groups.get(key);
+    if (group) group.push(index);
+    else groups.set(key, [index]);
+  });
+  return [...groups.values()];
+}
 
 function stampIn(marker: L.Marker) {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -156,8 +181,9 @@ export default function PinMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !candidates || candidates.length === 0) return;
-    const markers = candidates.map((place, index) => {
-      const marker = L.marker([place.latitude, place.longitude], {
+    const spots = candidates.map((place) => L.latLng(place.latitude, place.longitude));
+    const markers = spots.map((spot, index) => {
+      const marker = L.marker(spot, {
         icon: L.divIcon({
           className: 'cand-icon',
           html: `<span class="cand-mark">${index + 1}</span>`,
@@ -173,10 +199,33 @@ export default function PinMap({
       return marker;
     });
     candidateMarkers.current = markers;
-    const bounds = L.latLngBounds(candidates.map((place) => [place.latitude, place.longitude] as L.LatLngTuple));
-    map.fitBounds(bounds, { padding: [28, 28], maxZoom: 17, animate: false });
+    const leaders = spots.map(() => L.polyline([], { interactive: false, className: 'cand-leader' }));
+    // Results that would overlap at this zoom fan out in a ring around their middle, each with a line to its real spot.
+    const fanOut = () => {
+      const projected = spots.map((spot) => map.project(spot));
+      for (const group of overlapGroups(projected, CANDIDATE_TAP_PX)) {
+        if (group.length === 1) {
+          markers[group[0]].setLatLng(spots[group[0]]);
+          leaders[group[0]].remove();
+          continue;
+        }
+        const middle = group.reduce((sum, index) => sum.add(projected[index]), L.point(0, 0)).divideBy(group.length);
+        const radius = Math.max(FAN_MIN_RADIUS_PX, CANDIDATE_TAP_PX / 2 / Math.sin(Math.PI / group.length));
+        group.forEach((index, slot) => {
+          const angle = -Math.PI / 2 + (2 * Math.PI * slot) / group.length;
+          const shown = map.unproject(middle.add(L.point(Math.cos(angle) * radius, Math.sin(angle) * radius)));
+          markers[index].setLatLng(shown);
+          leaders[index].setLatLngs([spots[index], shown]).addTo(map);
+        });
+      }
+    };
+    map.fitBounds(L.latLngBounds(spots), { ...CANDIDATE_PADDING, maxZoom: 17, animate: false });
+    fanOut();
+    map.on('zoomend', fanOut);
     return () => {
+      map.off('zoomend', fanOut);
       for (const marker of markers) marker.remove();
+      for (const leader of leaders) leader.remove();
       candidateMarkers.current = [];
     };
   }, [candidates]);
@@ -201,14 +250,16 @@ export default function PinMap({
 
   return (
     <div className="pin-map">
+      {/* Above the map, not over it, so it never hides a result marker or the spot under it. */}
+      {tilesFailing && (
+        <div className="notice notice--warn" role="status">
+          <TriangleAlert size={20} aria-hidden="true" />
+          <p>The map isn’t loading right now. You can still search for an address or enter coordinates.</p>
+        </div>
+      )}
       <div className="pin-map-frame">
         <div ref={containerRef} className="pin-map-canvas" />
         <span className="pin-map-crosshair" aria-hidden="true" />
-        {tilesFailing && (
-          <p className="pin-map-failed" role="status">
-            The map isn’t loading right now. You can still search for an address or enter coordinates.
-          </p>
-        )}
       </div>
       <div className="pin-map-tools">
         <p className="pin-map-hint">
