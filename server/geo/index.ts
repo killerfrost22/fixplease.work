@@ -6,6 +6,7 @@ import { CensusSearchClient } from './census-search.js';
 import { ContextService } from './context.js';
 import { NominatimClient } from './nominatim.js';
 import { OverpassClient } from './overpass.js';
+import { PhotonClient } from './photon.js';
 import { type Clock, failureReason, realClock, withTimeout } from './support.js';
 import { TigerClient } from './tigerweb.js';
 
@@ -32,6 +33,7 @@ export interface GeoOptions {
 export function createGeoService({ clock = realClock, env = process.env }: GeoOptions = {}): GeoService {
   const nominatim = new NominatimClient(clock, env);
   const censusSearch = new CensusSearchClient(clock, env);
+  const photon = new PhotonClient(clock, env);
   const context = new ContextService(nominatim, new OverpassClient(clock, env), new TigerClient(clock, env), new CensusClient(clock, env));
 
   async function geocode<T>(work: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -65,14 +67,29 @@ export function createGeoService({ clock = realClock, env = process.env }: GeoOp
     }
   }
 
+  /**
+   * Search while Nominatim is down: the Census Geocoder for a street address (it matches only house numbers, so a
+   * query without a digit skips it), then Photon for what Census can't match, like a place name. Photon searches the
+   * same OpenStreetMap data as Nominatim, so its answer stands even when it finds nothing.
+   */
+  async function searchWithoutNominatim(query: string, signal?: AbortSignal, within?: Circle): Promise<Place[]> {
+    if (/\d/.test(query)) {
+      try {
+        const places = await censusSearch.search(query, signal, within);
+        if (places.length > 0) return places;
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason;
+        console.warn(`[geo] address fallback failed: ${failureReason(error)}`);
+      }
+    }
+    return photon.search(query, signal, within);
+  }
+
   return {
     searchPlaces: (query, signal, within) =>
       orFallback(
         geocode((deadline) => nominatim.search(query, deadline, within), signal),
-        async () => {
-          const places = await censusSearch.search(query, signal, within);
-          return places.length > 0 ? places : null;
-        },
+        () => searchWithoutNominatim(query, signal, within),
         signal,
       ),
     reversePlace: (point, signal) =>
@@ -93,7 +110,7 @@ const service = createGeoService();
 
 /**
  * Up to 5 places for a free-text query, inside `within` if given. When Nominatim fails, a street address is looked up
- * with the Census Geocoder instead. Throws `ApiError` `GEOCODER_UNAVAILABLE` when that finds nothing or fails too.
+ * with the Census Geocoder, and anything else with Photon. Throws `ApiError` `GEOCODER_UNAVAILABLE` when both fail.
  */
 export function searchPlaces(query: string, signal?: AbortSignal, within?: Circle): Promise<Place[]> {
   return service.searchPlaces(query, signal, within);

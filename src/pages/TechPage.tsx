@@ -5,7 +5,7 @@ import { Link } from '../router';
 
 const FACTS = [
   { value: '2–3', label: 'Gemini calls per report', note: 'Research, the report, and sometimes a second look' },
-  { value: '3', label: 'Map data sources', note: 'Overpass, U.S. Census, Nominatim' },
+  { value: '4', label: 'Map data sources', note: 'Overpass, U.S. Census, Nominatim, Photon' },
   { value: '0', label: 'Accounts or databases', note: 'Close the tab and it’s gone' },
   { value: '1', label: 'Node server', note: 'Serves the app and the API' },
 ];
@@ -19,7 +19,7 @@ const PIPELINE = [
   {
     title: 'Pin and map facts',
     text: 'You confirm the exact spot. The server looks up the nearest road and route number, city limits and county, the campus, and mapped streetlights. When Overpass is slow or down, the road, route number, and campus come from U.S. Census TIGER data.',
-    tags: ['Leaflet', 'Overpass', 'U.S. Census', 'Nominatim'],
+    tags: ['Leaflet', 'Overpass', 'U.S. Census', 'Nominatim', 'Photon'],
   },
   {
     title: 'Research',
@@ -86,6 +86,7 @@ const LAYERS: { title: string; summary: string; items: [string, string][] }[] = 
       ['U.S. Census geocoder', 'Whether the pin is inside city limits, the county, and backup address search'],
       ['U.S. Census TIGERweb', 'Nearest road, route number, and campus when Overpass is slow or down'],
       ['Nominatim', 'Address search, reverse lookup, and a last-resort campus lookup'],
+      ['Photon (komoot)', 'Place-name search when Nominatim is down'],
       ['OpenStreetMap tiles', 'The map itself'],
     ],
   },

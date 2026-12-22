@@ -55,6 +55,17 @@ const FLOWS: { who: string; what: string; detail: ReactNode }[] = [
       'Our server asks the Census geocoder whether the pin is inside city limits and which county it’s in, and the Census TIGERweb map service for the nearest road and any college campus at the pin. When OpenStreetMap’s address search is down, the address you type goes to the Census geocoder instead.',
   },
   {
+    who: 'komoot (Photon)',
+    what: 'What you search for, only while OpenStreetMap’s search is down and the Census can’t match it.',
+    detail: (
+      <>
+        A place name like “McKeldin Library” isn’t a street address, so the Census geocoder can’t find it. Then the
+        search goes through our server to Photon, komoot’s search for OpenStreetMap data. See{' '}
+        <Ext href="https://www.komoot.com/privacy">komoot’s privacy policy</Ext>.
+      </>
+    ),
+  },
+  {
     who: 'Fix Please',
     what: 'Nothing is stored.',
     detail:
@@ -83,7 +94,7 @@ export function PrivacyPage() {
           <div className="section-head">
             <p className="kicker">Where your data goes</p>
             <h2 id="flows-title" className="display section-title">
-              Four places, and why
+              Five places, and why
             </h2>
           </div>
           <ul role="list" className="flows">

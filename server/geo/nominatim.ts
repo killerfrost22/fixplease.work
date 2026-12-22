@@ -152,8 +152,8 @@ export function normalizeQuery(query: string): string {
 
 const METERS_PER_DEGREE_LATITUDE = 111_320;
 
-/** Nominatim `viewbox` for the box around a circle: `west,south,east,north`. */
-function viewboxAround({ center, radiusMeters }: Circle): string {
+/** The box around a circle as `west,south,east,north`: Nominatim's `viewbox` and Photon's `bbox`. */
+export function viewboxAround({ center, radiusMeters }: Circle): string {
   const dLat = radiusMeters / METERS_PER_DEGREE_LATITUDE;
   const dLon = radiusMeters / (METERS_PER_DEGREE_LATITUDE * Math.cos((center.latitude * Math.PI) / 180));
   return [center.longitude - dLon, center.latitude - dLat, center.longitude + dLon, center.latitude + dLat]

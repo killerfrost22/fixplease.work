@@ -34,6 +34,7 @@ export type FakeAnswer = Response | 'hang';
 export const geoEnv: NodeJS.ProcessEnv = {
   NOMINATIM_BASE_URL: 'https://nominatim.invalid',
   OVERPASS_URL: 'https://overpass.invalid/api/interpreter',
+  PHOTON_BASE_URL: 'https://photon.invalid',
 };
 
 export function json(body: unknown, status = 200): Response {
@@ -65,6 +66,7 @@ export function installFetch(handler: (url: URL, init: RequestInit) => FakeAnswe
 
 export const NOMINATIM_HOST = 'nominatim.invalid';
 export const OVERPASS_HOST = 'overpass.invalid';
+export const PHOTON_HOST = 'photon.invalid';
 export const CENSUS_HOST = 'geocoding.geo.census.gov';
 export const TIGERWEB_HOST = 'tigerweb.geo.census.gov';
 
