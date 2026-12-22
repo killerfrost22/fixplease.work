@@ -182,6 +182,7 @@ server/                    Express API (run with tsx)
     census.ts              U.S. Census: incorporated city or unincorporated county
     tigerweb.ts            U.S. Census TIGERweb: nearest road, route number, and campus, when Overpass can't answer
     census-search.ts       Census geocoder address search, used when Nominatim is down
+    photon.ts              Photon (komoot) search for place names Census can't match, when Nominatim is down
     context.ts             Runs them all in parallel, one lookup per spot shared by the pin step and the report;
                            hands over the facts it has when the report stops waiting
   research/                Who fixes it
@@ -207,7 +208,7 @@ shared/types.ts            Types shared by the server and the app
 shared/pilots.ts           Pilot sites: subdomain, area circle, partner and the page that publishes its inbox
 public/                    Favicon, app icons, web app manifest, share image, service worker (sw.js)
 e2e/                       Playwright end-to-end tests and their offline test server (fixtures, no key needed)
-playwright.config.ts       Chromium at phone (375 px) and desktop (1440 px) sizes
+playwright.config.ts       Chromium at phone (375 px) and desktop (1440 px) sizes, and WebKit as an iPhone 15
 docs/                      Model benchmark write-up, README screenshots, and other docs
 benchmarks/gemini-models/  Model benchmark script, test photos, and raw results
 submission/                Devpost write-up, demo video script, thumbnail; video/ is the Remotion photo video
@@ -227,10 +228,10 @@ npm run build     # type check + production build into dist/
 
 Tests sit next to the code they test as `*.test.ts`: server tests under `server/`, shared ones under `shared/`, client tests in `src/lib/`.
 
-End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes: the report with and without a photo (checking the uploaded photo has no metadata left), the whole flow by keyboard, Cancel, the offline banner, axe on every page and step, and the service worker. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
+End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes, and in WebKit (Safari's engine) as an iPhone: the report with and without a photo (checking the uploaded photo has no metadata left), the whole flow by keyboard, Cancel, the offline banner, axe on every page and step, and the service worker, including opening the kept page when the network is too slow. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
 
 ```sh
-npx playwright install chromium   # once
+npx playwright install chromium webkit   # once
 npm run build && npm run e2e
 # or leave dist/ alone:
 npx vite build --outDir /tmp/fp && E2E_DIST_DIR=/tmp/fp npm run e2e
@@ -268,7 +269,8 @@ Any host that runs one long-lived Node process works (Render, Railway, Fly.io, a
 | `TRUST_PROXY` | Set to the number of proxies in front of the app (usually `1`) so rate limits see real visitor IPs instead of the proxy's. On Render, rate limits use Cloudflare's visitor address instead (see [Render](#render)). |
 | `RESEARCH_RATE_LIMIT` | Reports per visitor IP per 15 minutes (default 5). Raise it for a demo on shared Wi-Fi. |
 | `GEOCODER_USER_AGENT` | Contact info sent to OpenStreetMap services, which their usage policy requires. Defaults to `FixPlease/2.0 (+https://fixplease.work)`; a fork should set its own. |
-| `NOMINATIM_BASE_URL` | Point at your own geocoder for real traffic. Also the last-resort campus lookup. When it's down, street-address search and pin labels fall back to the U.S. Census. |
+| `NOMINATIM_BASE_URL` | Point at your own geocoder for real traffic. Also the last-resort campus lookup. When it's down, street-address search and pin labels fall back to the U.S. Census, and place-name search to Photon. |
+| `PHOTON_BASE_URL` | Photon instance for place-name search while Nominatim is down (default `https://photon.komoot.io`, komoot's public one). |
 | `OVERPASS_URL` | Overpass instance for road, campus, and streetlight facts. The public one is often overloaded; the server backs off for 60 s after a failure, and U.S. Census TIGER data stands in for the road, route number, and campus (not streetlights). |
 | `CAPTCHA_SECRET` | Optional stable signing secret for the bot check. |
 
@@ -304,7 +306,7 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 
 - No accounts, no database, no analytics. Reports live in the page and are gone when you close it.
 - The resized photo (if you add one), pin, and note go to Google Gemini. Requests use `store: false`, but Google keeps search-grounded requests for up to 30 days under its API terms.
-- Map tiles and address lookups come from OpenStreetMap. The pin's coordinates also go to the U.S. Census Bureau (city limits, county, nearest road, campus), and a typed address goes there only when OpenStreetMap's search is down.
+- Map tiles and address lookups come from OpenStreetMap. The pin's coordinates also go to the U.S. Census Bureau (city limits, county, nearest road, campus). Only while OpenStreetMap's search is down, a typed street address goes to the Census geocoder, and a search it can't match (a place name) to Photon, komoot's OpenStreetMap search.
 - Your browser keeps a copy of the site's page, code, and fonts (a service worker) so it opens faster and offline. Nothing from a report is stored.
 - The bot check is a self-hosted proof of work (ALTCHA) that runs quietly in the browser.
 
@@ -316,7 +318,7 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 |---|---|
 | `GET /api/health` | Whether the Gemini key is configured. |
 | `GET /api/captcha/challenge` | Single-use proof-of-work challenge. |
-| `GET /api/locations/search?q=` | Address search. On a pilot host, only places inside the pilot's circle. When Nominatim is down, street addresses fall back to the U.S. Census geocoder. |
+| `GET /api/locations/search?q=` | Address search. On a pilot host, only places inside the pilot's circle. When Nominatim is down, street addresses fall back to the U.S. Census geocoder, and place names to Photon. |
 | `GET /api/locations/reverse?lat=&lon=` | Address for a pin. |
 | `GET /api/locations/context?lat=&lon=` | Map facts for a pin (road, route number, campus, city limits, streetlights). |
 | `POST /api/investigate` | `{ photoDataUrl, location, details }` plus the `X-Captcha-Token` header returns who fixes it, the evidence, and contacts. `photoDataUrl` may be `null` (no photo); then `details` must be at least 5 characters, or the error is `DETAILS_REQUIRED`. On a pilot host, a pin outside the pilot's circle is `OUTSIDE_PILOT_AREA`. With `Accept: text/event-stream`, it streams a `progress` event as each step starts and ends, then one `result` (the report) or `error` (`{ error, code }`); failures before the research starts are still plain JSON errors. `ReportProgress` in `shared/types.ts`. |
@@ -378,5 +380,6 @@ Data and services:
 
 - Map tiles, addresses, roads, campuses, and streetlights: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL), via the OpenStreetMap tile server, [Nominatim](https://nominatim.org), and the [Overpass API](https://overpass-api.de).
 - City limits, counties, and backup address search: [U.S. Census Bureau Geocoder](https://geocoding.geo.census.gov).
+- Backup place-name search: [Photon](https://photon.komoot.io) by komoot, over OpenStreetMap data (ODbL).
 - Roads, route numbers, and campuses when Overpass is down: [U.S. Census Bureau TIGERweb](https://tigerweb.geo.census.gov) (TIGER/Line data, public domain).
 - Photo reading and research: [Google Gemini API](https://ai.google.dev) with Google Search grounding and URL context.
