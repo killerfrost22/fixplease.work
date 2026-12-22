@@ -2,7 +2,7 @@
 // check, static file serving) over a production build, with the geocoder, map data, and Gemini replaced by fixtures so
 // nothing leaves the machine. `E2E_RESEARCH=off` runs it with no research configured, as a deploy without a key.
 import { existsSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -58,6 +58,15 @@ const app = createApp({
   research: { researchConfigured: () => researchOn, investigate },
 });
 
-createServer(app).listen(port, '127.0.0.1', () => {
+/** `?e2e-hold=<ms>` holds a request's answer, like a connection too weak to wait on. */
+function holdIfAsked(request: IncomingMessage, response: ServerResponse) {
+  const hold = Number(new URL(request.url ?? '/', 'http://e2e.invalid').searchParams.get('e2e-hold'));
+  if (!(hold > 0)) return app(request, response);
+  setTimeout(() => {
+    if (!request.socket.destroyed) app(request, response);
+  }, hold);
+}
+
+createServer(holdIfAsked).listen(port, '127.0.0.1', () => {
   console.log(`e2e server (research ${researchOn ? 'on' : 'off'}) serving ${distDir} at http://127.0.0.1:${port}`);
 });

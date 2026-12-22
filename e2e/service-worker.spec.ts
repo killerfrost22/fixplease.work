@@ -47,6 +47,20 @@ test('the worker keeps the shell and hashed files, and the page opens offline', 
   expect(await page.evaluate(() => fetch('/api/health').then(() => 'loaded', () => 'failed'))).toBe('failed');
 });
 
+test('on a connection too weak to wait on, the kept shell opens after 3 s', async ({ page }) => {
+  await page.goto('/');
+  await workerReady(page);
+  // The server holds this answer for 20 s.
+  const started = Date.now();
+  const response = await page.goto('/?e2e-hold=20000');
+  expect(response?.fromServiceWorker()).toBe(true);
+  await expect(heroTitle(page)).toHaveText('Something broken? Find who fixes it.');
+  const waited = Date.now() - started;
+  // Network first: it gave the network its 3 s before opening the kept shell.
+  expect(waited).toBeGreaterThanOrEqual(3_000);
+  expect(waited).toBeLessThan(10_000);
+});
+
 test('a page the worker controls still sends every API request to the server', async ({ page }) => {
   await page.goto('/');
   await workerReady(page);

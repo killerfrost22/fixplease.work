@@ -18,6 +18,11 @@ const ASSET_CACHE = `assets-v${VERSION}`;
 const MAX_ASSETS = 100;
 /** Every page on a host is the same shell; the app routes on the client. */
 const SHELL_URL = '/';
+/**
+ * How long a page load waits for the network before opening the kept shell. The shell is a few kilobytes, so even
+ * slow 3G brings it well within this; a connection slower than that is too weak to wait on.
+ */
+const NETWORK_WAIT_MS = 3_000;
 
 const isAsset = (url) => url.origin === self.location.origin && url.pathname.startsWith('/assets/');
 
@@ -92,18 +97,38 @@ async function trim(cache) {
   await Promise.all(keys.slice(0, -MAX_ASSETS).map((key) => cache.delete(key)));
 }
 
-/** The latest shell from the network, kept for next time; the kept shell only when the network fails. */
-async function networkFirst(event) {
-  try {
+/**
+ * The latest shell from the network, kept for next time. The kept shell instead when the network fails, or when it
+ * hasn't answered within NETWORK_WAIT_MS; an answer that arrives later is still kept for the next visit.
+ */
+function networkFirst(event) {
+  let keeping = null;
+  const network = (async () => {
     const response = (await event.preloadResponse) ?? (await fetch(event.request));
-    if (response.ok && response.headers.get('Content-Type')?.startsWith('text/html')) {
-      event.waitUntil(storeShell(response.clone()));
-    }
+    if (response.ok && response.headers.get('Content-Type')?.startsWith('text/html')) keeping = storeShell(response.clone());
     return response;
+  })();
+  // Keeps the worker alive until a late answer is kept, after the kept shell has already opened the page.
+  event.waitUntil(network.then(() => keeping, () => undefined));
+  return networkOrKept(network);
+}
+
+async function networkOrKept(network) {
+  const kept = caches.match(SHELL_URL, { cacheName: SHELL_CACHE });
+  let timer;
+  const waited = new Promise((resolve) => {
+    timer = setTimeout(resolve, NETWORK_WAIT_MS, null);
+  });
+  try {
+    const response = await Promise.race([network, waited]);
+    if (response) return response;
+    return (await kept) ?? (await network);
   } catch (error) {
-    const shell = await caches.match(SHELL_URL, { cacheName: SHELL_CACHE });
+    const shell = await kept;
     if (shell) return shell;
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
