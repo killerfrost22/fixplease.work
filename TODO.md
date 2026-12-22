@@ -12,7 +12,7 @@ The original plan (a public report database with tracking codes, a browse map, a
 - Live at https://fixplease.work on Render, behind Cloudflare. DNS stays at Porkbun (the apex A record points at Render). `/api/health` shows `researchConfigured: true`, and `http://` and `www` redirect (301) to `https://fixplease.work/`. Live reports are recorded below (Nov 20, Dec 21, Dec 22).
 - Domain: `fixplease.work`, registered at Porkbun on 2026-11-07 (renews 2027-11-07).
 - Only `main` is left. The merged feature branches were deleted locally and on GitHub on Nov 9.
-- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build`, and an `e2e` job runs the Playwright tests against the build, on pushes to `main` and on pull requests (unit job since Dec 21; e2e since Dec 22; both passing on `843057b`).
+- CI: `.github/workflows/ci.yml` runs `npm ci`, `npm test`, and `npm run build`, and an `e2e` job runs the Playwright tests against the build in Chromium and WebKit, on pushes to `main` and on pull requests (unit job since Dec 21; e2e since Dec 22, WebKit since `e162ac9`; both passing on `bee1874`, e2e 36 passed in 2 min 9 s).
 - **Greenbelt Station pilot** is live at https://gbs.fixplease.work since Nov 20. Porkbun has a `CNAME` from `gbs` to `fixplease.onrender.com`, and it's a custom domain on the same Render service, with a Google Trust Services certificate valid to Feb 18, 2027 (Render renews it). Setup steps are in the README under [Deploy → Pilot subdomain](README.md#pilot-subdomain).
 
 Live on Dec 22, after deploying `843057b` (Render served each push within about a minute):
@@ -21,6 +21,7 @@ Live on Dec 22, after deploying `843057b` (Render served each push within about 
 - No-photo report at 2213 Tecumseh Street: progress streamed through Cloudflare as it happened (map facts done at 0.3 s, search at 9.2 s, page checks at 11.3 s with "Tried 3 pages, 0 loaded", then the second look), and the result came at 18.1 s: "Best match", Prince George's County, Department of Public Works and Transportation, sources from msa.maryland.gov and roads.maryland.gov, the warning that princegeorgescountymd.gov turned our server away, no contacts. The same spot on Dec 21 ended "We couldn't identify the office". No console errors.
 - Pilot report on gbs.fixplease.work ("Davis Point Lane" search, no photo): facts, read, and contact ran side by side and the result came at 3.4 s, To `greenhoa@ciramail.com`, no warnings, no console errors, and no failed requests (the fix in `843057b`).
 - Service worker: registered on fixplease.work, its caches hold `/` and `/assets/` files only, and with the network off `/tech` still opened with both fonts.
+- After deploying `bee1874`, both hosts served the new build and worker (`/sw.js` with the 3 s wait). `/privacy` reads "Five places, and why", and "McKeldin Library" on fixplease.work found the library in 0.6 s (Nominatim was up, so the Photon fallback didn't run), with no console errors.
 
 Last measured on Dec 22, on a local production build:
 - 255/255 unit tests and 36/36 end-to-end tests (12 each in Chromium at 375 and 1440 px and in WebKit as an iPhone 15, about 21 s) pass; `tsc --noEmit` (app and `e2e/`) and `vite build` are clean. First-load JS is 101.7 kB gzip.
