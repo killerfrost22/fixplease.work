@@ -147,6 +147,62 @@ async function pickPhoto(page: Page, button: RegExp, buffer: Buffer) {
   await (await chooser).setFiles({ name: 'pothole.jpg', mimeType: 'image/jpeg', buffer });
 }
 
+/**
+ * Makes the next photo decode wait until the returned function is called, like a large HEIC that takes seconds.
+ * Call before `page.goto`.
+ */
+async function holdNextDecode(page: Page): Promise<{ hold: () => Promise<void>; release: () => Promise<void> }> {
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    // The wrapper passes its arguments through unchanged; TypeScript can't express that over the overloads.
+    const held = (async (...args: Parameters<typeof decode>) => {
+      if (window.decodeHold) await window.decodeHold;
+      return decode(...args);
+    }) as typeof window.createImageBitmap;
+    window.createImageBitmap = held;
+  });
+  return {
+    hold: () =>
+      page.evaluate(() => {
+        window.decodeHold = new Promise((resolve) => (window.releaseDecode = resolve));
+      }),
+    release: () =>
+      page.evaluate(() => {
+        window.decodeHold = undefined;
+        window.releaseDecode?.();
+      }),
+  };
+}
+
+declare global {
+  interface Window {
+    /** Set by `holdNextDecode`: photo decoding waits for it. */
+    decodeHold?: Promise<void>;
+    releaseDecode?: () => void;
+  }
+}
+
+test('a photo that finishes decoding while the user types never takes the focus away', async ({ page }) => {
+  const decoding = await holdNextDecode(page);
+  await page.goto('/');
+  const drawn = await drawPhoto(page);
+  await pickPhoto(page, FIRST_PHOTO, drawn);
+  await placePinByCoordinates(page);
+
+  // A replacement starts decoding; meanwhile the user confirms the pin and starts on the note.
+  await decoding.hold();
+  await pickPhoto(page, /^Replace$/, drawn);
+  await confirmPin(page);
+  const note = page.getByRole('textbox', { name: /Where exactly/ });
+  await note.click();
+  await page.keyboard.type('Eastbound lane, ');
+  await decoding.release();
+  await expect(page.getByRole('button', { name: 'Replace' })).toBeEnabled();
+  await page.keyboard.type('by the bus stop.');
+  await expect(note).toHaveValue('Eastbound lane, by the bus stop.');
+  await expect(note).toBeFocused();
+});
+
 test('a spot the photo only suggested goes away with the photo', async ({ page }) => {
   await page.goto('/');
   const drawn = await drawPhoto(page);

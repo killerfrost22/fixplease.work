@@ -90,6 +90,12 @@ const TRUST = PILOT
 
 export function ReportFlow({ scene }: { scene?: Scene }) {
   const [state, setState] = useState<FlowState>(() => ({ ...EMPTY_FLOW, ...scene?.flow }));
+  /**
+   * The state as last rendered, for callbacks that finish later than the render they came from: a photo can take
+   * seconds to decode (a large HEIC), and its handler is the one from when it was picked.
+   */
+  const latest = useRef(state);
+  latest.current = state;
   const [health, setHealth] = useState<Health | null>(scene?.health ?? null);
   const requestAbort = useRef<AbortController | null>(null);
   const contextAbort = useRef<AbortController | null>(null);
@@ -154,7 +160,11 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
       pin: pinWithoutPhoto(current.pin),
       error: null,
     }));
-    if (!pin.confirmed) focusAndReveal(pinHeading);
+    // On to the pin, unless it's already confirmed or the user went on to something else while the photo was decoding.
+    const focused = document.activeElement;
+    const stillOnPhotoStep =
+      !focused || focused === document.body || photoHeading.current?.closest('li')?.contains(focused) === true;
+    if (!latest.current.pin.confirmed && stillOnPhotoStep) focusAndReveal(pinHeading);
   }
 
   function removePhoto() {
