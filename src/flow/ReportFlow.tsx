@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowRight, LoaderCircle, Pencil, Siren, TriangleAlert, WifiOff } from 'lucide-react';
 import { DETAILS_MIN_LENGTH_WITHOUT_PHOTO, type Health, type Place, type ReportProgress } from '../../shared/types';
 import { ApiRequestError, fetchHealth, fetchLocationContext, requestInvestigation } from '../lib/api';
-import { errorMessages, messageFor } from '../lib/messages';
+import { errorMessages, messageForReport } from '../lib/messages';
 import type { PreparedPhoto } from '../lib/photo';
 import { PILOT } from '../lib/pilot';
 import { PaintRing, RING_PATH } from '../components/Mark';
@@ -13,18 +13,17 @@ import { NoteStep } from './NoteStep';
 import { PhotoStep } from './PhotoStep';
 import { PinStep, UNNAMED_PLACE_LABEL } from './PinStep';
 import { ResultView } from './ResultView';
-import { EMPTY_FLOW, type FlowState, type PinState, type Scene } from './state';
+import { EMPTY_FLOW, EMPTY_PIN, type FlowState, type PinState, type Scene } from './state';
 
 const OFFLINE_MESSAGE = errorMessages.RESEARCH_UNAVAILABLE;
 
-function focusAndReveal(ref: RefObject<HTMLElement | null>) {
-  requestAnimationFrame(() => {
-    const element = ref.current;
-    if (!element) return;
-    element.focus({ preventScroll: true });
-    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    element.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
-  });
+/**
+ * The pin once its photo has gone (removed or replaced): a spot the photo's GPS only suggested goes with it; a spot the
+ * user confirmed stays, but no longer says it came from a photo. A pin the user placed or moved is left as it is.
+ */
+function pinWithoutPhoto(pin: PinState): PinState {
+  if (pin.source !== 'photo') return pin;
+  return pin.confirmed ? { ...pin, source: null } : EMPTY_PIN;
 }
 
 type StepStatus = 'active' | 'done' | 'locked';
@@ -91,6 +90,12 @@ const TRUST = PILOT
 
 export function ReportFlow({ scene }: { scene?: Scene }) {
   const [state, setState] = useState<FlowState>(() => ({ ...EMPTY_FLOW, ...scene?.flow }));
+  /**
+   * The state as last rendered, for callbacks that finish later than the render they came from: a photo can take
+   * seconds to decode (a large HEIC), and its handler is the one from when it was picked.
+   */
+  const latest = useRef(state);
+  latest.current = state;
   const [health, setHealth] = useState<Health | null>(scene?.health ?? null);
   const requestAbort = useRef<AbortController | null>(null);
   const contextAbort = useRef<AbortController | null>(null);
@@ -98,9 +103,34 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
   const pinHeading = useRef<HTMLHeadingElement>(null);
   const noteHeading = useRef<HTMLHeadingElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
+  const errorNotice = useRef<HTMLDivElement>(null);
+  const sendStep = useRef<HTMLLIElement>(null);
   const [cancelled, setCancelled] = useState(false);
   /** The server's progress events for the report running now. */
   const [progress, setProgress] = useState<ReportProgress[]>(() => scene?.progress ?? []);
+  /**
+   * Where focus goes once the change that asked for it has rendered, and what to scroll into view (the target itself
+   * unless `reveal` says otherwise). A new object each time, so a repeat counts.
+   */
+  const [focusRequest, setFocusRequest] = useState<{
+    target: RefObject<HTMLElement | null>;
+    reveal: RefObject<HTMLElement | null>;
+  } | null>(null);
+
+  // Focus moves in the same commit that renders its target: the target exists by then (it may be rendered by that
+  // very change, as the send button is after a failed lookup), and no key the user presses can land in between and be
+  // undone, as it could while waiting for the next frame.
+  useLayoutEffect(() => {
+    const element = focusRequest?.target.current;
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    (focusRequest.reveal.current ?? element).scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  }, [focusRequest]);
+
+  function focusAndReveal(target: RefObject<HTMLElement | null>, reveal = target) {
+    setFocusRequest({ target, reveal });
+  }
 
   useEffect(() => {
     if (scene?.health) return;
@@ -131,8 +161,27 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
   }
 
   function choosePhoto(next: PreparedPhoto) {
-    setState((current) => ({ ...current, photo: next, withoutPhoto: false, error: null }));
-    if (!pin.confirmed) focusAndReveal(pinHeading);
+    // A replacement that finishes decoding after the report was sent would show and attach a photo the report never
+    // described, so the one that was sent stays.
+    if (latest.current.phase !== 'compose') return;
+    setState((current) => ({
+      ...current,
+      photo: next,
+      withoutPhoto: false,
+      pin: pinWithoutPhoto(current.pin),
+      error: null,
+    }));
+    // On to the pin, unless it's already confirmed or the user went on to something else while the photo was decoding.
+    const focused = document.activeElement;
+    const stillOnPhotoStep =
+      !focused || focused === document.body || photoHeading.current?.closest('li')?.contains(focused) === true;
+    if (!latest.current.pin.confirmed && stillOnPhotoStep) focusAndReveal(pinHeading);
+  }
+
+  function removePhoto() {
+    setState((current) => ({ ...current, photo: null, pin: pinWithoutPhoto(current.pin) }));
+    // The Remove button goes with the photo; focus stays in the step instead of falling to the page.
+    focusAndReveal(photoHeading);
   }
 
   function skipPhoto() {
@@ -197,12 +246,13 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
       setState((current) => ({ ...current, phase: 'result', report: result }));
     } catch (caught) {
       if (controller.signal.aborted) return;
-      if (caught instanceof ApiRequestError && caught.code === 'RESEARCH_UNAVAILABLE') {
-        setHealth({ researchConfigured: false });
-      }
-      const message = messageFor(caught);
+      const unavailable = caught instanceof ApiRequestError && caught.code === 'RESEARCH_UNAVAILABLE';
+      if (unavailable) setHealth({ researchConfigured: false });
+      const message = messageForReport(caught, photo !== null);
       setState((current) => ({ ...current, phase: 'compose', error: message }));
-      focusAndReveal(submitButton);
+      // Lookup being offline also turns the send button off, and a disabled button can't take focus: the notice does.
+      // The whole send step comes into view, so the notice above the button isn't scrolled off the top.
+      focusAndReveal(unavailable ? errorNotice : submitButton, sendStep);
     }
   }
 
@@ -210,7 +260,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
     requestAbort.current?.abort();
     setCancelled(true);
     setState((current) => ({ ...current, phase: 'compose', error: null }));
-    focusAndReveal(submitButton);
+    focusAndReveal(submitButton, sendStep);
   }
 
   function startOver() {
@@ -310,7 +360,8 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
                 photo={photo}
                 withoutPhoto={withoutPhoto}
                 onPhoto={choosePhoto}
-                onRemove={() => setState((current) => ({ ...current, photo: null }))}
+                pinPlaced={pin.point !== null && pin.source !== 'photo'}
+                onRemove={removePhoto}
                 onSkip={skipPhoto}
                 onAddAfterAll={addPhotoAfterAll}
                 initialError={scene?.photoError}
@@ -368,13 +419,13 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
             </Step>
 
             {noteStatus === 'active' && (
-              <li className="step step--send">
+              <li ref={sendStep} className="step step--send">
                 <span className="step-num" aria-hidden="true">
                   04
                 </span>
                 <div className="step-body">
                   {error && (
-                    <div className="notice notice--error" role="alert">
+                    <div ref={errorNotice} className="notice notice--error" role="alert" tabIndex={-1}>
                       <TriangleAlert size={20} aria-hidden="true" />
                       <p>
                         <strong>That didn’t work.</strong> {error}

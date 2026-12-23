@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import exifr from 'exifr';
 import type { InvestigationRequest } from '../shared/types.js';
 import { OFFICE, OFFICE_EMAIL, SPOT, SPOT_LABEL } from './data';
@@ -16,6 +17,24 @@ import {
   test,
   writeNote,
 } from './test';
+
+/** A JPEG the browser draws, without metadata of its own. `ground` sets the road's color, to tell photos apart. */
+async function drawPhoto(page: Page, ground = '#4a4d50'): Promise<Buffer> {
+  const drawn = await page.evaluate((fill) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 600;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = fill;
+    context.fillRect(0, 0, 800, 600);
+    context.fillStyle = '#1d1e1f';
+    context.beginPath();
+    context.ellipse(420, 320, 200, 110, -0.2, 0, Math.PI * 2);
+    context.fill();
+    return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+  }, ground);
+  return Buffer.from(drawn, 'base64');
+}
 
 test('a report without a photo ends with the office, its sources, and the email filled in', async ({ page }) => {
   await startWithoutPhoto(page);
@@ -49,22 +68,35 @@ test('a report without a photo ends with the office, its sources, and the email 
 });
 
 test('photo GPS suggests a pin the user confirms, and the photo is sent without its metadata', async ({ page }) => {
+  // Safari's JPEG encoder (Apple's ImageIO) writes an EXIF block and a Photoshop block into every canvas JPEG. Every
+  // engine here encodes like that for this test, so the upload is checked against the encoder that adds the most.
+  await page.addInitScript(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    const segment = (marker: number, text: string) => {
+      const length = text.length + 2;
+      return [0xff, marker, length >> 8, length & 0xff, ...Array.from(text, (char) => char.charCodeAt(0))];
+    };
+    const added = new Uint8Array([
+      ...segment(0xe1, 'Exif\0\0MM\0*\0\0\0\x08\0\0'),
+      ...segment(0xed, 'Photoshop 3.0\x008BIM'),
+    ]);
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...rest) {
+      encode.call(
+        this,
+        (blob) => {
+          if (blob?.type !== 'image/jpeg') return callback(blob);
+          void blob.arrayBuffer().then((bytes) => {
+            const jpeg = new Uint8Array(bytes);
+            callback(new Blob([jpeg.subarray(0, 2), added, jpeg.subarray(2)], { type: blob.type }));
+          });
+        },
+        ...rest,
+      );
+    };
+  });
   await page.goto('/');
   // The browser draws the photo; the test adds a phone's EXIF (camera, time, GPS at the spot).
-  const drawn = await page.evaluate(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 800;
-    canvas.height = 600;
-    const context = canvas.getContext('2d')!;
-    context.fillStyle = '#4a4d50';
-    context.fillRect(0, 0, 800, 600);
-    context.fillStyle = '#1d1e1f';
-    context.beginPath();
-    context.ellipse(420, 320, 200, 110, -0.2, 0, Math.PI * 2);
-    context.fill();
-    return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
-  });
-  const photo = withExif(Buffer.from(drawn, 'base64'), SPOT);
+  const photo = withExif(await drawPhoto(page), SPOT);
   expect(await exifr.gps(photo)).toEqual({ latitude: expect.closeTo(SPOT.latitude, 6), longitude: expect.closeTo(SPOT.longitude, 6) });
 
   const reverse = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/locations/reverse');
@@ -95,6 +127,7 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
   expect(body.photoDataUrl).toMatch(/^data:image\/jpeg;base64,/);
   const sent = Buffer.from(body.photoDataUrl!.split(',')[1], 'base64');
   expect(jpegMarkers(sent)).not.toContain(0xe1);
+  expect(jpegMarkers(sent)).not.toContain(0xed);
   expect(await exifr.parse(sent)).toBeUndefined();
   expect(await exifr.gps(sent)).toBeUndefined();
   expect(sent.includes(CAMERA_MAKE)).toBe(false);
@@ -103,6 +136,177 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
   await expect(result.getByRole('heading', { name: OFFICE })).toBeVisible(RESULT_WAIT);
   await expect(result.getByRole('textbox', { name: 'Message' })).toHaveValue(/I've attached a photo\./);
   await expect(result.getByRole('button', { name: 'Save photo' })).toBeVisible();
+});
+
+const FIRST_PHOTO = /^(From your library|Choose a photo)$/;
+
+/** Picks `buffer` as the photo through the button named `button` (the first pick, or Replace). */
+async function pickPhoto(page: Page, button: RegExp, buffer: Buffer) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: button }).click();
+  await (await chooser).setFiles({ name: 'pothole.jpg', mimeType: 'image/jpeg', buffer });
+}
+
+/**
+ * Makes the next photo decode wait until the returned function is called, like a large HEIC that takes seconds.
+ * Call before `page.goto`.
+ */
+async function holdNextDecode(page: Page): Promise<{ hold: () => Promise<void>; release: () => Promise<void> }> {
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    // The wrapper passes its arguments through unchanged; TypeScript can't express that over the overloads.
+    const held = (async (...args: Parameters<typeof decode>) => {
+      if (window.decodeHold) await window.decodeHold;
+      return decode(...args);
+    }) as typeof window.createImageBitmap;
+    window.createImageBitmap = held;
+  });
+  return {
+    hold: () =>
+      page.evaluate(() => {
+        window.decodeHold = new Promise((resolve) => (window.releaseDecode = resolve));
+      }),
+    release: () =>
+      page.evaluate(() => {
+        window.decodeHold = undefined;
+        window.releaseDecode?.();
+      }),
+  };
+}
+
+declare global {
+  interface Window {
+    /** Set by `holdNextDecode`: photo decoding waits for it. */
+    decodeHold?: Promise<void>;
+    releaseDecode?: () => void;
+  }
+}
+
+test('a photo that finishes decoding while the user types never takes the focus away', async ({ page }) => {
+  const decoding = await holdNextDecode(page);
+  await page.goto('/');
+  const drawn = await drawPhoto(page);
+  await pickPhoto(page, FIRST_PHOTO, drawn);
+  await placePinByCoordinates(page);
+
+  // A replacement starts decoding; meanwhile the user confirms the pin and starts on the note.
+  await decoding.hold();
+  await pickPhoto(page, /^Replace$/, drawn);
+  await confirmPin(page);
+  const note = page.getByRole('textbox', { name: /Where exactly/ });
+  await note.click();
+  await page.keyboard.type('Eastbound lane, ');
+  await decoding.release();
+  await expect(page.getByRole('button', { name: 'Replace' })).toBeEnabled();
+  await page.keyboard.type('by the bus stop.');
+  await expect(note).toHaveValue('Eastbound lane, by the bus stop.');
+  await expect(note).toBeFocused();
+});
+
+test('a replacement that finishes decoding after sending never stands in for the photo that was sent', async ({ page }) => {
+  const decoding = await holdNextDecode(page);
+  await page.goto('/');
+  const first = await drawPhoto(page);
+  await pickPhoto(page, FIRST_PHOTO, first);
+  await placePinByCoordinates(page);
+  await confirmPin(page);
+  await page.getByRole('textbox', { name: /Where exactly/ }).fill('Eastbound lane.');
+
+  await decoding.hold();
+  await pickPhoto(page, /^Replace$/, await drawPhoto(page, '#8a6d3b'));
+  const posted = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/investigate'));
+  await sendButton(page).click();
+  const sent = ((await posted).postDataJSON() as InvestigationRequest).photoDataUrl;
+  await decoding.release();
+
+  const result = page.getByRole('region', { name: OFFICE });
+  await expect(result.getByRole('heading', { name: OFFICE })).toBeVisible(RESULT_WAIT);
+  // The photo beside the report, and the one to attach, are the one Gemini read.
+  await expect(page.getByRole('img', { name: 'Your photo of the problem' })).toHaveAttribute('src', sent!);
+  await expect(result.locator('img.send-thumb')).toHaveAttribute('src', sent!);
+});
+
+test('Remove keeps the focus in the photo step', async ({ page }) => {
+  await page.goto('/');
+  await pickPhoto(page, FIRST_PHOTO, await drawPhoto(page));
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('heading', { name: 'Step 1: The photo' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Report without a photo' })).toBeVisible();
+});
+
+test('a spot the photo only suggested goes away with the photo', async ({ page }) => {
+  await page.goto('/');
+  const drawn = await drawPhoto(page);
+  const pick = (button: RegExp, buffer: Buffer) => pickPhoto(page, button, buffer);
+  const suggestion = page.getByText('From your photo’s location');
+
+  await pick(FIRST_PHOTO, withExif(drawn, SPOT));
+  await expect(suggestion).toBeVisible();
+  await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+  // Replaced with a photo that has no location: nothing is suggested, the old photo's spot included.
+  await pick(/^Replace$/, drawn);
+  await expect(page.getByText('No location in this photo. You’ll pick the spot next.')).toBeVisible();
+  await expect(suggestion).toHaveCount(0);
+  await expect(page.getByText(SPOT_LABEL)).toHaveCount(0);
+
+  // Removed, then reported without a photo: no spot from it, and no word about a photo where the pin goes.
+  await pick(/^Replace$/, withExif(drawn, SPOT));
+  await expect(suggestion).toBeVisible();
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('button', { name: 'Report without a photo' }).click();
+  await expect(page.getByText('No photo.')).toBeVisible();
+  await expect(page.getByText(SPOT_LABEL)).toHaveCount(0);
+  await expect(page.getByText(/your photo/i)).toHaveCount(0);
+});
+
+test('a confirmed spot outlives its photo, but no longer says it came from one', async ({ page }) => {
+  await page.goto('/');
+  const drawn = await drawPhoto(page);
+  const changeSpot = async () => {
+    await page.getByRole('button', { name: 'Change the spot' }).click();
+    await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+    await expect(page.getByText('Your pin', { exact: true })).toBeVisible();
+    await expect(page.getByText(/your photo’s location|Check it’s right before you confirm/)).toHaveCount(0);
+  };
+
+  // Removed, then reported without a photo: the confirmed spot stays, and changing it says nothing about a photo.
+  await pickPhoto(page, FIRST_PHOTO, withExif(drawn, SPOT));
+  await confirmPin(page);
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('button', { name: 'Report without a photo' }).click();
+  await expect(page.getByText('No photo.')).toBeVisible();
+  await changeSpot();
+
+  // Replaced with a photo without a location: the spot isn't credited to the new photo.
+  await page.goto('/');
+  await pickPhoto(page, FIRST_PHOTO, withExif(drawn, SPOT));
+  await confirmPin(page);
+  await pickPhoto(page, /^Replace$/, drawn);
+  await expect(page.getByText('No location in this photo. You’ll pick the spot next.')).toBeVisible();
+  await changeSpot();
+});
+
+test('a photo with a location added after the pin says it left the pin alone, and does', async ({ page }) => {
+  await startWithoutPhoto(page);
+  const photo = withExif(await drawPhoto(page), SPOT);
+  const leftAlone = page.getByText('This photo has a location, but you’ve already placed the pin, so we left it where it is.');
+
+  // Placed but not confirmed.
+  await placePinByCoordinates(page);
+  await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+  await page.getByRole('button', { name: 'Add a photo after all' }).click();
+  await pickPhoto(page, FIRST_PHOTO, photo);
+  await expect(leftAlone).toBeVisible();
+  await expect(page.getByText(/We’ll suggest that spot/)).toHaveCount(0);
+  await expect(page.getByText('From the coordinates you entered')).toBeVisible();
+
+  // Confirmed.
+  await confirmPin(page);
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await pickPhoto(page, FIRST_PHOTO, photo);
+  await expect(leftAlone).toBeVisible();
+  await expect(page.getByText(/We’ll suggest that spot/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Change the spot' })).toBeVisible();
 });
 
 test('Cancel while the lookup runs goes back to the form and keeps the pin and note', async ({ page }) => {
@@ -123,6 +327,65 @@ test('Cancel while the lookup runs goes back to the form and keeps the pin and n
   await expect(page.getByText(SPOT_LABEL)).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'What’s broken, and where exactly?' })).toHaveValue(NOTE);
 });
+
+test('a failed lookup says so, keeps the pin and note, and puts focus back on the send button', async ({ page }) => {
+  await composeWithoutPhoto(page);
+  await page.route('**/api/investigate', (route) =>
+    route.fulfill({
+      status: 502,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Lookup failed.', code: 'RESEARCH_FAILED' }),
+    }),
+  );
+  await sendButton(page).click();
+
+  await expect(page.getByRole('alert')).toHaveText(/We couldn't finish finding who fixes this\. Try again\./, RESULT_WAIT);
+  await expect(sendButton(page)).toBeFocused();
+  await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'What’s broken, and where exactly?' })).toHaveValue(NOTE);
+});
+
+test('when the lookup turns out to be offline, focus goes to the notice, since the send button turns off', async ({ page }) => {
+  await composeWithoutPhoto(page);
+  await page.route('**/api/investigate', (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Report lookup is offline right now.', code: 'RESEARCH_UNAVAILABLE' }),
+    }),
+  );
+  await sendButton(page).click();
+
+  const notice = page.getByRole('alert').filter({ hasText: 'That didn’t work.' });
+  await expect(notice).toHaveText(/Report lookup is offline right now\./, RESULT_WAIT);
+  await expect(sendButton(page)).toBeDisabled();
+  await expect(notice).toBeFocused();
+});
+
+for (const width of [320, 375]) {
+  test(`after a failed lookup the notice and the send button are both in view at ${width} px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width, height: 640 });
+    await composeWithoutPhoto(page);
+    await page.route('**/api/investigate', (route) =>
+      route.fulfill({
+        status: 429,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Too many.', code: 'RESEARCH_RATE_LIMITED' }),
+      }),
+    );
+    await sendButton(page).click();
+
+    const notice = page.getByRole('alert').filter({ hasText: 'That didn’t work.' });
+    await expect(notice).toBeVisible(RESULT_WAIT);
+    await expect(sendButton(page)).toBeFocused();
+    for (const element of [notice, sendButton(page)]) {
+      const box = (await element.boundingBox())!;
+      expect(box.y, 'top edge in view').toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height, 'bottom edge in view').toBeLessThanOrEqual(640);
+    }
+  });
+}
 
 test('with research not configured, the page says so and the send button stays off', async ({ page }) => {
   await startWithoutPhoto(page, `${NO_RESEARCH_URL}/`);

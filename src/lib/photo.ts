@@ -96,10 +96,54 @@ function photoFileName(date: Date): string {
   return `fixplease-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.jpg`;
 }
 
+const startsWith = (bytes: Uint8Array, at: number, text: string) =>
+  at + text.length <= bytes.length && [...text].every((char, index) => bytes[at + index] === char.charCodeAt(0));
+
+/**
+ * The JPEG without its metadata segments. Re-encoding drops the original photo's EXIF, but some encoders write their
+ * own: Safari's (Apple's ImageIO) adds an EXIF block and a Photoshop block to every canvas JPEG. Only what decoding
+ * needs stays: the JFIF header, an ICC color profile, Adobe's color-transform flag, and the tables and image data.
+ * Every other APPn segment (EXIF, XMP, IPTC/Photoshop, ...) and comments go. Throws UNREADABLE on a malformed file.
+ */
+export async function stripJpegMetadata(blob: Blob): Promise<Blob> {
+  const jpeg = new Uint8Array(await blob.arrayBuffer());
+  if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new PhotoError('UNREADABLE');
+  const kept = [jpeg.subarray(0, 2)];
+  let at = 2;
+  while (at + 4 <= jpeg.length) {
+    if (jpeg[at] !== 0xff) break;
+    const marker = jpeg[at + 1];
+    if (marker === 0xff) {
+      at += 1; // fill byte before a marker
+      continue;
+    }
+    if (marker === 0xda) {
+      // Start of scan: the image data runs from here to the end of the file.
+      kept.push(jpeg.subarray(at));
+      return new Blob(kept, { type: 'image/jpeg' });
+    }
+    const end = at + 2 + ((jpeg[at + 2] << 8) | jpeg[at + 3]);
+    if (end <= at + 3 || end > jpeg.length) break;
+    const payload = at + 4;
+    const isApp = marker >= 0xe0 && marker <= 0xef;
+    const keep =
+      marker === 0xe0
+        ? startsWith(jpeg, payload, 'JFIF\0')
+        : marker === 0xe2
+          ? startsWith(jpeg, payload, 'ICC_PROFILE\0')
+          : marker === 0xee
+            ? startsWith(jpeg, payload, 'Adobe')
+            : !isApp && marker !== 0xfe;
+    if (keep) kept.push(jpeg.subarray(at, end));
+    at = end;
+  }
+  throw new PhotoError('UNREADABLE');
+}
+
 function encodeJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
-  return new Promise((resolve, reject) => {
+  return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new PhotoError('UNREADABLE'))), 'image/jpeg', quality);
-  });
+  }).then(stripJpegMetadata);
 }
 
 function readDataUrl(blob: Blob): Promise<string> {
@@ -133,8 +177,9 @@ async function decodePhoto(file: File, type: ImageType): Promise<ImageBitmap> {
 }
 
 /**
- * Shrinks the photo to at most 1920 px on the long edge and re-encodes it as JPEG, which drops
- * EXIF/GPS and every other metadata block. GPS is read from the original first, only to suggest a pin.
+ * Shrinks the photo to at most 1920 px on the long edge and re-encodes it as JPEG, which drops the original's
+ * EXIF/GPS and every other metadata block; any the browser's encoder writes is stripped too. GPS is read from the
+ * original first, only to suggest a pin.
  */
 export async function preparePhoto(file: File): Promise<PreparedPhoto> {
   if (file.size > PHOTO_MAX_INPUT_BYTES) throw new PhotoError('TOO_LARGE');

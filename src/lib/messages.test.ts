@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { API_ERROR_CODES } from '../../shared/types';
 import { ApiRequestError } from './api';
 import { LocateError } from './geolocate';
-import { errorMessages, messageFor } from './messages';
+import { errorMessages, messageFor, messageForReport } from './messages';
 import { PhotoError } from './photo';
 
 test('every API error code and network failure has a plain-language message', () => {
@@ -12,6 +12,25 @@ test('every API error code and network failure has a plain-language message', ()
     assert.ok(message && message.length > 10, code);
     assert.doesNotMatch(message, /[A-Z]{2,}_[A-Z]/, `${code} message shows no internal code`);
   }
+});
+
+test('only messages about the photo, or about having none, mention one', () => {
+  for (const code of [...API_ERROR_CODES, 'NETWORK_ERROR' as const]) {
+    if (code === 'INVALID_PHOTO' || code === 'PAYLOAD_TOO_LARGE' || code === 'DETAILS_REQUIRED') continue;
+    assert.doesNotMatch(errorMessages[code], /photo|picture|image/i, code);
+  }
+});
+
+test('the general error fits where it shows: a report names its photo only if it has one, other requests name neither', () => {
+  const refused = new ApiRequestError(403, 'Request failed with status 403', 'INVALID_REQUEST');
+  // Address search and the pin's address come before any note or confirmed pin.
+  assert.doesNotMatch(messageFor(refused)!, /photo|pin|note/i);
+  assert.match(messageForReport(refused, true)!, /photo, pin, and note/);
+  assert.match(messageForReport(refused, false)!, /pin and your note/);
+  assert.doesNotMatch(messageForReport(refused, false)!, /photo/i);
+  // Other codes read the same in a report as anywhere else.
+  const failed = new ApiRequestError(502, 'x', 'RESEARCH_FAILED');
+  assert.equal(messageForReport(failed, true), messageFor(failed));
 });
 
 test('uses the README wording for lookup problems', () => {
