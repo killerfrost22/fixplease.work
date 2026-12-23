@@ -226,6 +226,14 @@ test('a replacement that finishes decoding after sending never stands in for the
   await expect(result.locator('img.send-thumb')).toHaveAttribute('src', sent!);
 });
 
+test('Remove keeps the focus in the photo step', async ({ page }) => {
+  await page.goto('/');
+  await pickPhoto(page, FIRST_PHOTO, await drawPhoto(page));
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('heading', { name: 'Step 1: The photo' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Report without a photo' })).toBeVisible();
+});
+
 test('a spot the photo only suggested goes away with the photo', async ({ page }) => {
   await page.goto('/');
   const drawn = await drawPhoto(page);

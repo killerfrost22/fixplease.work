@@ -172,6 +172,8 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
 
   function removePhoto() {
     setState((current) => ({ ...current, photo: null, pin: pinWithoutPhoto(current.pin) }));
+    // The Remove button goes with the photo; focus stays in the step instead of falling to the page.
+    focusAndReveal(photoHeading);
   }
 
   function skipPhoto() {
