@@ -138,17 +138,22 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
   await expect(result.getByRole('button', { name: 'Save photo' })).toBeVisible();
 });
 
+const FIRST_PHOTO = /^(From your library|Choose a photo)$/;
+
+/** Picks `buffer` as the photo through the button named `button` (the first pick, or Replace). */
+async function pickPhoto(page: Page, button: RegExp, buffer: Buffer) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: button }).click();
+  await (await chooser).setFiles({ name: 'pothole.jpg', mimeType: 'image/jpeg', buffer });
+}
+
 test('a spot the photo only suggested goes away with the photo', async ({ page }) => {
   await page.goto('/');
   const drawn = await drawPhoto(page);
-  const pick = async (button: RegExp, buffer: Buffer) => {
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: button }).click();
-    await (await chooser).setFiles({ name: 'pothole.jpg', mimeType: 'image/jpeg', buffer });
-  };
+  const pick = (button: RegExp, buffer: Buffer) => pickPhoto(page, button, buffer);
   const suggestion = page.getByText('From your photo’s location');
 
-  await pick(/^(From your library|Choose a photo)$/, withExif(drawn, SPOT));
+  await pick(FIRST_PHOTO, withExif(drawn, SPOT));
   await expect(suggestion).toBeVisible();
   await expect(page.getByText(SPOT_LABEL)).toBeVisible();
   // Replaced with a photo that has no location: nothing is suggested, the old photo's spot included.
@@ -165,6 +170,33 @@ test('a spot the photo only suggested goes away with the photo', async ({ page }
   await expect(page.getByText('No photo.')).toBeVisible();
   await expect(page.getByText(SPOT_LABEL)).toHaveCount(0);
   await expect(page.getByText(/your photo/i)).toHaveCount(0);
+});
+
+test('a confirmed spot outlives its photo, but no longer says it came from one', async ({ page }) => {
+  await page.goto('/');
+  const drawn = await drawPhoto(page);
+  const changeSpot = async () => {
+    await page.getByRole('button', { name: 'Change the spot' }).click();
+    await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+    await expect(page.getByText('Your pin', { exact: true })).toBeVisible();
+    await expect(page.getByText(/your photo’s location|Check it’s right before you confirm/)).toHaveCount(0);
+  };
+
+  // Removed, then reported without a photo: the confirmed spot stays, and changing it says nothing about a photo.
+  await pickPhoto(page, FIRST_PHOTO, withExif(drawn, SPOT));
+  await confirmPin(page);
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('button', { name: 'Report without a photo' }).click();
+  await expect(page.getByText('No photo.')).toBeVisible();
+  await changeSpot();
+
+  // Replaced with a photo without a location: the spot isn't credited to the new photo.
+  await page.goto('/');
+  await pickPhoto(page, FIRST_PHOTO, withExif(drawn, SPOT));
+  await confirmPin(page);
+  await pickPhoto(page, /^Replace$/, drawn);
+  await expect(page.getByText('No location in this photo. You’ll pick the spot next.')).toBeVisible();
+  await changeSpot();
 });
 
 test('Cancel while the lookup runs goes back to the form and keeps the pin and note', async ({ page }) => {

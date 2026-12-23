@@ -17,9 +17,13 @@ import { EMPTY_FLOW, EMPTY_PIN, type FlowState, type PinState, type Scene } from
 
 const OFFLINE_MESSAGE = errorMessages.RESEARCH_UNAVAILABLE;
 
-/** For a photo that goes away: a pin its GPS only suggested goes with it; a pin the user confirmed or moved stays. */
-function keepUnlessPhotoSuggested(pin: PinState): PinState {
-  return pin.source === 'photo' && !pin.confirmed ? EMPTY_PIN : pin;
+/**
+ * The pin once its photo has gone (removed or replaced): a spot the photo's GPS only suggested goes with it; a spot the
+ * user confirmed stays, but no longer says it came from a photo. A pin the user placed or moved is left as it is.
+ */
+function pinWithoutPhoto(pin: PinState): PinState {
+  if (pin.source !== 'photo') return pin;
+  return pin.confirmed ? { ...pin, source: null } : EMPTY_PIN;
 }
 
 type StepStatus = 'active' | 'done' | 'locked';
@@ -147,14 +151,14 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
       ...current,
       photo: next,
       withoutPhoto: false,
-      pin: keepUnlessPhotoSuggested(current.pin),
+      pin: pinWithoutPhoto(current.pin),
       error: null,
     }));
     if (!pin.confirmed) focusAndReveal(pinHeading);
   }
 
   function removePhoto() {
-    setState((current) => ({ ...current, photo: null, pin: keepUnlessPhotoSuggested(current.pin) }));
+    setState((current) => ({ ...current, photo: null, pin: pinWithoutPhoto(current.pin) }));
   }
 
   function skipPhoto() {
