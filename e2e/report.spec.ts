@@ -345,6 +345,23 @@ test('a failed lookup says so, keeps the pin and note, and puts focus back on th
   await expect(page.getByRole('textbox', { name: 'What’s broken, and where exactly?' })).toHaveValue(NOTE);
 });
 
+test('when the lookup turns out to be offline, focus goes to the notice, since the send button turns off', async ({ page }) => {
+  await composeWithoutPhoto(page);
+  await page.route('**/api/investigate', (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Report lookup is offline right now.', code: 'RESEARCH_UNAVAILABLE' }),
+    }),
+  );
+  await sendButton(page).click();
+
+  const notice = page.getByRole('alert').filter({ hasText: 'That didn’t work.' });
+  await expect(notice).toHaveText(/Report lookup is offline right now\./, RESULT_WAIT);
+  await expect(sendButton(page)).toBeDisabled();
+  await expect(notice).toBeFocused();
+});
+
 test('with research not configured, the page says so and the send button stays off', async ({ page }) => {
   await startWithoutPhoto(page, `${NO_RESEARCH_URL}/`);
   const banner = page.getByRole('status').filter({ hasText: 'Report lookup is offline right now.' });

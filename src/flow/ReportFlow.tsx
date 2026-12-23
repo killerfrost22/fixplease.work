@@ -103,6 +103,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
   const pinHeading = useRef<HTMLHeadingElement>(null);
   const noteHeading = useRef<HTMLHeadingElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
+  const errorNotice = useRef<HTMLDivElement>(null);
   const [cancelled, setCancelled] = useState(false);
   /** The server's progress events for the report running now. */
   const [progress, setProgress] = useState<ReportProgress[]>(() => scene?.progress ?? []);
@@ -238,12 +239,12 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
       setState((current) => ({ ...current, phase: 'result', report: result }));
     } catch (caught) {
       if (controller.signal.aborted) return;
-      if (caught instanceof ApiRequestError && caught.code === 'RESEARCH_UNAVAILABLE') {
-        setHealth({ researchConfigured: false });
-      }
+      const unavailable = caught instanceof ApiRequestError && caught.code === 'RESEARCH_UNAVAILABLE';
+      if (unavailable) setHealth({ researchConfigured: false });
       const message = messageFor(caught);
       setState((current) => ({ ...current, phase: 'compose', error: message }));
-      focusAndReveal(submitButton);
+      // Lookup being offline also turns the send button off, and a disabled button can't take focus: the notice does.
+      focusAndReveal(unavailable ? errorNotice : submitButton);
     }
   }
 
@@ -416,7 +417,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
                 </span>
                 <div className="step-body">
                   {error && (
-                    <div className="notice notice--error" role="alert">
+                    <div ref={errorNotice} className="notice notice--error" role="alert" tabIndex={-1}>
                       <TriangleAlert size={20} aria-hidden="true" />
                       <p>
                         <strong>That didn’t work.</strong> {error}
