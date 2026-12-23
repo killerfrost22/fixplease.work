@@ -14,6 +14,13 @@ test('every API error code and network failure has a plain-language message', ()
   }
 });
 
+test('only messages about the photo, or about having none, mention one', () => {
+  for (const code of [...API_ERROR_CODES, 'NETWORK_ERROR' as const]) {
+    if (code === 'INVALID_PHOTO' || code === 'PAYLOAD_TOO_LARGE' || code === 'DETAILS_REQUIRED') continue;
+    assert.doesNotMatch(errorMessages[code], /photo|picture|image/i, code);
+  }
+});
+
 test('uses the README wording for lookup problems', () => {
   assert.equal(messageFor(new ApiRequestError(503, 'x', 'RESEARCH_UNAVAILABLE')), 'Report lookup is offline right now.');
   assert.match(messageFor(new ApiRequestError(503, 'x', 'RESEARCH_QUOTA'))!, /^We've hit our lookup limit for now\./);

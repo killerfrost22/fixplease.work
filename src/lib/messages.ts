@@ -5,7 +5,9 @@ import { PhotoError } from './photo';
 
 /** What the app says for each API failure. Written to the user; never includes provider text. */
 export const errorMessages: Record<ApiErrorCode | 'NETWORK_ERROR', string> = {
-  INVALID_REQUEST: "Something in the report didn't look right. Check the photo, pin, and note, then try again.",
+  // Also shown for reports without a photo (a proxy's own 4xx page lands here), so it never mentions one: photo
+  // problems have their own codes.
+  INVALID_REQUEST: "Something in the report didn't look right. Check the pin and your note, then try again.",
   INVALID_PHOTO: "We couldn't read that photo. Try another one, or take a new photo.",
   INVALID_LOCATION: "That pin isn't a spot we can look up. Move it and try again.",
   OUTSIDE_PILOT_AREA: 'That pin is outside the pilot area. Move it inside the dashed circle and try again.',
