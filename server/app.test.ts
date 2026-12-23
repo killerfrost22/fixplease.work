@@ -226,17 +226,41 @@ test('without a client-address header configured, the header is ignored', async 
   await expectError(await investigate(base, { headers: { 'CF-Connecting-IP': '203.0.113.8' } }), 429, 'RESEARCH_RATE_LIMITED');
 });
 
-test('location endpoints answer, cap search at 5 results, and rate limit at 30 per minute', async () => {
-  const base = await start(fakeDeps());
-  const search = await fetch(`${base}/api/locations/search?q=College%20Park`);
+/** POSTs `body` as JSON, the way the app calls the location endpoints. */
+function post(url: string, body: unknown, headers: Record<string, string> = {}) {
+  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+}
+
+test('location endpoints take the search or point in the body, cap search at 5 results, and rate limit at 30 per minute', async () => {
+  const deps = fakeDeps();
+  const seen: unknown[] = [];
+  deps.geo.searchPlaces = async (query) => {
+    seen.push(query);
+    return [PLACE, PLACE, PLACE, PLACE, PLACE, PLACE, PLACE];
+  };
+  deps.geo.reversePlace = async (point) => {
+    seen.push(point);
+    return null;
+  };
+  const base = await start(deps);
+  const search = await post(`${base}/api/locations/search`, { query: '  College Park ' });
   assert.equal(search.status, 200);
   assert.equal(((await search.json()) as Place[]).length, 5);
-  assert.equal(await (await fetch(`${base}/api/locations/reverse?lat=38.98&lon=-76.94`)).json(), null);
-  assert.deepEqual(await (await fetch(`${base}/api/locations/context?lat=38.98&lon=-76.94`)).json(), CONTEXT);
-  await expectError(await fetch(`${base}/api/locations/reverse?lat=95&lon=0`), 400, 'INVALID_LOCATION');
-  await expectError(await fetch(`${base}/api/locations/search?q=a`), 400, 'INVALID_REQUEST');
-  for (let i = 0; i < 28; i += 1) await (await fetch(`${base}/api/locations/search?q=ab`)).arrayBuffer();
-  await expectError(await fetch(`${base}/api/locations/search?q=ab`), 429, 'RATE_LIMITED');
+  assert.equal(await (await post(`${base}/api/locations/reverse`, { latitude: 38.98, longitude: -76.94 })).json(), null);
+  assert.deepEqual(await (await post(`${base}/api/locations/context`, { latitude: 38.98, longitude: -76.94 })).json(), CONTEXT);
+  assert.deepEqual(seen, ['College Park', { latitude: 38.98, longitude: -76.94 }]);
+  await expectError(await post(`${base}/api/locations/reverse`, { latitude: 95, longitude: 0 }), 400, 'INVALID_LOCATION');
+  await expectError(await post(`${base}/api/locations/search`, { query: 'a' }), 400, 'INVALID_REQUEST');
+  // A form post or other non-JSON body carries nothing the endpoint reads.
+  const form = await fetch(`${base}/api/locations/search`, { method: 'POST', body: new URLSearchParams({ query: 'College Park' }) });
+  await expectError(form, 400, 'INVALID_REQUEST');
+  // The old query-string forms are gone, so nothing private is ever read from a URL.
+  await expectError(await fetch(`${base}/api/locations/search?q=College%20Park`), 404, 'NOT_FOUND');
+  await expectError(await fetch(`${base}/api/locations/reverse?lat=38.98&lon=-76.94`), 404, 'NOT_FOUND');
+  await expectError(await fetch(`${base}/api/locations/context?lat=38.98&lon=-76.94`), 404, 'NOT_FOUND');
+  // Three searches so far; the 31st is refused.
+  for (let i = 0; i < 27; i += 1) await (await post(`${base}/api/locations/search`, { query: 'ab' })).arrayBuffer();
+  await expectError(await post(`${base}/api/locations/search`, { query: 'ab' }), 429, 'RATE_LIMITED');
 });
 
 test('a body over 6 MB is 413 PAYLOAD_TOO_LARGE; other endpoints cap at 16 kB', async () => {
@@ -643,9 +667,9 @@ test('on a pilot host, address search is bounded to the circle and drops results
     return [PLACE, PILOT_PLACE];
   };
   const base = await start(deps);
-  const pilot = await raw(`${base}/api/locations/search?q=Davis%20Point`, pilotHeaders(base));
+  const pilot = await raw(`${base}/api/locations/search`, pilotHeaders(base), 'POST', JSON.stringify({ query: 'Davis Point' }));
   assert.deepEqual(JSON.parse(pilot.body.toString()), [PILOT_PLACE]);
-  const main = await fetch(`${base}/api/locations/search?q=Davis%20Point`);
+  const main = await post(`${base}/api/locations/search`, { query: 'Davis Point' });
   assert.deepEqual(await main.json(), [PLACE, PILOT_PLACE]);
   assert.deepEqual(
     circles.map((circle) => circle && { center: circle.center, radiusMeters: circle.radiusMeters }),

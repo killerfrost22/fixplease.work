@@ -67,9 +67,9 @@ const FLOWS: { who: string; what: string; detail: ReactNode }[] = [
   },
   {
     who: 'Fix Please',
-    what: 'Nothing is stored.',
+    what: 'Nothing from your report is stored.',
     detail:
-      'No accounts, no database, no analytics, no cookies. Our server passes your report along and keeps nothing. To stop abuse, it counts requests per IP address in memory for up to 15 minutes.',
+      'No accounts, no database, no analytics, no cookies. Our server passes your report along and keeps nothing. To stop abuse, it counts requests per IP address in memory for up to 15 minutes. Our hosting (Render, with Cloudflare in front) may log each request’s time, your IP address, and the part of the site it asked for, like “POST /api/locations/search”. What you search for, your pin, and your note travel inside the request, never in that address.',
   },
 ];
 

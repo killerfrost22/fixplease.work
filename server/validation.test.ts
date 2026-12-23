@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DETAILS_MAX_LENGTH, DETAILS_MIN_LENGTH_WITHOUT_PHOTO } from '../shared/types.js';
 import { ApiError } from './errors.js';
-import { parseCoordinatesQuery, parseInvestigationRequest, parseSearchQuery } from './validation.js';
+import { parseCoordinates, parseInvestigationRequest, parseSearch } from './validation.js';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48]);
@@ -132,28 +132,34 @@ test('a body that is not an object is INVALID_REQUEST', () => {
   }
 });
 
-test('lat/lon query params must be finite numbers in range', () => {
-  assert.deepEqual(parseCoordinatesQuery({ lat: '38.98', lon: '-76.94' }), { latitude: 38.98, longitude: -76.94 });
-  assert.deepEqual(parseCoordinatesQuery({ lat: '-90', lon: '180' }), { latitude: -90, longitude: 180 });
-  for (const query of [
-    { lat: '90.01', lon: '0' },
-    { lat: '0', lon: '-180.01' },
-    { lat: '', lon: '0' },
-    { lat: '1e999', lon: '0' },
-    { lat: 'Infinity', lon: '0' },
-    { lat: 'abc', lon: '0' },
-    { lat: '0' },
-    { lat: ['1', '2'], lon: '0' },
+test('a point is a latitude and longitude, numbers in range', () => {
+  assert.deepEqual(parseCoordinates({ latitude: 38.98, longitude: -76.94 }), { latitude: 38.98, longitude: -76.94 });
+  assert.deepEqual(parseCoordinates({ latitude: -90, longitude: 180 }), { latitude: -90, longitude: 180 });
+  // Nothing but the point is kept.
+  assert.deepEqual(parseCoordinates({ latitude: 1, longitude: 2, label: 'Campus Drive' }), { latitude: 1, longitude: 2 });
+  for (const body of [
+    { latitude: 90.01, longitude: 0 },
+    { latitude: 0, longitude: -180.01 },
+    // JSON.parse('1e999') is Infinity.
+    { latitude: JSON.parse('1e999'), longitude: 0 },
+    { latitude: '38.98', longitude: '-76.94' },
+    { latitude: 0 },
+    { lat: 38.98, lon: -76.94 },
+    null,
+    undefined,
+    [38.98, -76.94],
   ]) {
-    rejectsWith(() => parseCoordinatesQuery(query), 'INVALID_LOCATION');
+    rejectsWith(() => parseCoordinates(body), 'INVALID_LOCATION');
   }
 });
 
-test('search q is 2–200 characters after trimming', () => {
-  assert.equal(parseSearchQuery({ q: '  College Park  ' }), 'College Park');
-  assert.equal(parseSearchQuery({ q: 'ab' }), 'ab');
-  assert.equal(parseSearchQuery({ q: 'x'.repeat(200) }).length, 200);
-  for (const q of [' a ', '', 'x'.repeat(201), undefined, ['ab', 'cd']]) {
-    rejectsWith(() => parseSearchQuery({ q }), 'INVALID_REQUEST');
+test('a search query is 2–200 characters after trimming', () => {
+  assert.equal(parseSearch({ query: '  College Park  ' }), 'College Park');
+  assert.equal(parseSearch({ query: 'ab' }), 'ab');
+  assert.equal(parseSearch({ query: 'x'.repeat(200) }).length, 200);
+  for (const query of [' a ', '', 'x'.repeat(201), undefined, ['ab', 'cd'], 42]) {
+    rejectsWith(() => parseSearch({ query }), 'INVALID_REQUEST');
   }
+  rejectsWith(() => parseSearch(undefined), 'INVALID_REQUEST');
+  rejectsWith(() => parseSearch({ q: 'College Park' }), 'INVALID_REQUEST');
 });

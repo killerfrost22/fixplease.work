@@ -23,7 +23,7 @@ import type { Captcha } from './captcha.js';
 import type { ServerConfig } from './config.js';
 import { ApiError } from './errors.js';
 import { pilotShell } from './pilot-shell.js';
-import { parseCoordinatesQuery, parseInvestigationRequest, parseSearchQuery } from './validation.js';
+import { parseCoordinates, parseInvestigationRequest, parseSearch } from './validation.js';
 
 export interface GeoDeps {
   /** `within`: only places inside this circle (a pilot's area). */
@@ -355,8 +355,9 @@ export function createApp(deps: AppDeps): Express {
     res.json(await captcha.createChallenge());
   });
 
-  app.get('/api/locations/search', perMinute(30), async (req, res) => {
-    const query = parseSearchQuery(req.query);
+  // Searches and pins come in the body, never the URL: hosting and proxy logs record URLs.
+  app.post('/api/locations/search', perMinute(30), async (req, res) => {
+    const query = parseSearch(req.body);
     const pilot = pilotForHost(req.get('host'));
     await sendWhileConnected(res, async (signal) => {
       const places = await geo.searchPlaces(query, signal, pilot ?? undefined);
@@ -365,13 +366,13 @@ export function createApp(deps: AppDeps): Express {
     });
   });
 
-  app.get('/api/locations/reverse', perMinute(30), async (req, res) => {
-    const point = parseCoordinatesQuery(req.query);
+  app.post('/api/locations/reverse', perMinute(30), async (req, res) => {
+    const point = parseCoordinates(req.body);
     await sendWhileConnected(res, (signal) => geo.reversePlace(point, signal));
   });
 
-  app.get('/api/locations/context', perMinute(30), async (req, res) => {
-    const point = parseCoordinatesQuery(req.query);
+  app.post('/api/locations/context', perMinute(30), async (req, res) => {
+    const point = parseCoordinates(req.body);
     await sendWhileConnected(res, (signal) => geo.getLocationContext(point, signal));
   });
 

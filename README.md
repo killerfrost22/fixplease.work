@@ -289,7 +289,7 @@ fixplease.work is one Render web service (Node runtime) that deploys automatical
 
 Every request reaches a Render service through Cloudflare, which puts the visitor's address in `CF-Connecting-IP` and refuses requests that already carry that header, so visitors can't forge it. Render sets `RENDER=true` on every service, and when it's set the rate limits key on that header. `TRUST_PROXY` only matters if the header is missing.
 
-To check the limits after a deploy, request <https://fixplease.work/api/locations/search?q=ab> a few times and compare the `pk` in the `RateLimit-Policy` response header. It should stay the same on every request and equal `base64(first 12 hex characters of sha256(your IP))`; a spoofed `X-Forwarded-For` header must not change it.
+To check the limits after a deploy, send `curl -si https://fixplease.work/api/locations/search -H 'Content-Type: application/json' -d '{"query":"ab"}'` a few times and compare the `pk` in the `RateLimit-Policy` response header. It should stay the same on every request and equal `base64(first 12 hex characters of sha256(your IP))`; a spoofed `X-Forwarded-For` header must not change it.
 
 ### Pilot subdomain
 
@@ -309,6 +309,7 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 - Map tiles and address lookups come from OpenStreetMap. The pin's coordinates also go to the U.S. Census Bureau (city limits, county, nearest road, campus). Only while OpenStreetMap's search is down, a typed street address goes to the Census geocoder, and a search it can't match (a place name) to Photon, komoot's OpenStreetMap search.
 - Your browser keeps a copy of the site's page, code, and fonts (a service worker) so it opens faster and offline. Nothing from a report is stored.
 - The bot check is a self-hosted proof of work (ALTCHA) that runs quietly in the browser.
+- Searches, pins, and notes travel in request bodies, never in URLs. Render and Cloudflare may log each request's time, IP address, method, and path (`POST /api/locations/search`); searches and pins are never part of that. The Privacy page says so.
 
 **Not for emergencies.** If someone is hurt, or wires are down, call your local emergency number.
 
@@ -318,12 +319,12 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 |---|---|
 | `GET /api/health` | Whether the Gemini key is configured. |
 | `GET /api/captcha/challenge` | Single-use proof-of-work challenge. |
-| `GET /api/locations/search?q=` | Address search. On a pilot host, only places inside the pilot's circle. When Nominatim is down, street addresses fall back to the U.S. Census geocoder, and place names to Photon. |
-| `GET /api/locations/reverse?lat=&lon=` | Address for a pin. |
-| `GET /api/locations/context?lat=&lon=` | Map facts for a pin (road, route number, campus, city limits, streetlights). |
+| `POST /api/locations/search` | `{ query }`: address search, up to 5 places. On a pilot host, only places inside the pilot's circle. When Nominatim is down, street addresses fall back to the U.S. Census geocoder, and place names to Photon. |
+| `POST /api/locations/reverse` | `{ latitude, longitude }`: address for a pin, or `null`. |
+| `POST /api/locations/context` | `{ latitude, longitude }`: map facts for a pin (road, route number, campus, city limits, streetlights). |
 | `POST /api/investigate` | `{ photoDataUrl, location, details }` plus the `X-Captcha-Token` header returns who fixes it, the evidence, and contacts. `photoDataUrl` may be `null` (no photo); then `details` must be at least 5 characters, or the error is `DETAILS_REQUIRED`. On a pilot host, a pin outside the pilot's circle is `OUTSIDE_PILOT_AREA`. With `Accept: text/event-stream`, it streams a `progress` event as each step starts and ends, then one `result` (the report) or `error` (`{ error, code }`); failures before the research starts are still plain JSON errors. `ReportProgress` in `shared/types.ts`. |
 
-Errors are always `{ error, code }`. Shared types live in `shared/types.ts`.
+Errors are always `{ error, code }`. Shared types live in `shared/types.ts`. Lookups are POSTs with JSON bodies so that searches and pins stay out of URLs, which hosting and proxy logs record.
 
 ## Glossary
 
