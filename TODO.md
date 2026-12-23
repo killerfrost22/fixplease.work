@@ -80,11 +80,18 @@ The P0 list (needed for judging and the demo) is finished or no longer needed; s
 ## Open — P2
 
 - [ ] Google's search-suggestion chips are 32 px tall at 768 px and up (under our 44 px target) and follow the device's dark mode on our light page. Google's terms require showing them unchanged, so this can only change if Google's markup does.
-- [ ] For sustained public traffic, move off the public OSM tile server, Nominatim, Photon, and Overpass (usage policies), or self-host them. `NOMINATIM_BASE_URL`, `PHOTON_BASE_URL`, and `OVERPASS_URL` already make that a config change; tiles are hard-coded in `src/flow/PinMap.tsx`. The server logs why a geocoder failed (`[geo] address lookup failed: <host> answered HTTP <status>`); 403s or 429s would mean Render's shared outbound IPs are being refused.
+- [ ] For sustained public traffic, move off the public OSM tile server, Nominatim, Photon, and Overpass (usage policies), or self-host them. `NOMINATIM_BASE_URL`, `PHOTON_BASE_URL`, and `OVERPASS_URL` already make that a config change; tiles are hard-coded in `src/flow/PinMap.tsx`, and their host is allowed in the Content-Security-Policy (`server/app.ts`). The server logs why a geocoder failed (`[geo] address lookup failed: <host> answered HTTP <status>`); 403s or 429s would mean Render's shared outbound IPs are being refused.
 - [ ] More than one photo per report (currently exactly one).
 - [ ] Shared store for rate limits and captcha replay state, so more than one instance can run. Both are in memory now.
+- [ ] HSTS. Neither Render nor Cloudflare sends `Strict-Transport-Security` (checked Dec 23), so a visit typed as `http://fixplease.work` makes one plain-HTTP request before the redirect. Turning it on (Cloudflare › SSL/TLS › Edge Certificates, or a header from `server/app.ts`) commits every host on the domain to HTTPS for its max-age, so it's a call for whoever runs the domain.
 
 ---
+
+## Done (Dec 23)
+
+- [x] **Searches and pins stay out of URLs.** Hosting and proxy logs (Render, Cloudflare) record request URLs, and address search, the pin's address, and map facts sent the search text and coordinates in the query string. They are now `POST /api/locations/search` (`{ query }`), `/reverse`, and `/context` (`{ latitude, longitude }`) with the same validation and rate limits; the GET forms are gone. A network log of a full report (photo, coordinates, search, note, result) on a local production build shows no address, coordinates, note, or email text in any URL; an e2e test checks the same on every run. Privacy (the Fix Please row) now says the hosts may log each request's time, IP address, and path, and that searches, pins, and notes travel inside the request.
+- [x] **Content-Security-Policy** on every response: scripts, styles, fonts, and requests only from the site itself (inline styles allowed for Leaflet and Google's suggestions), workers also from `blob:` (the HEIC decoder starts one), images also from `data:` and OpenStreetMap's tiles, no plugins, no `<base>`, forms only to the site, no framing. HEIC photos now use heic-to's `csp` build, since the default one runs strings as code and failed with "We couldn’t open that HEIC photo" under the policy. Every e2e test fails on any violation, and a new one converts a real HEIC file.
+- [x] Checks on Dec 23: 264/264 unit tests; `tsc --noEmit` (app and `e2e/`) and `vite build` are clean, first-load JS 102.4 kB gzip; 74 of 75 end-to-end tests pass locally on macOS. The one failure, the keyboard test in WebKit, fails the same way on `aa46fce` (before these changes) on macOS; CI runs it on Linux.
 
 ## Done (Dec 22)
 
