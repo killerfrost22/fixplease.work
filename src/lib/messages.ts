@@ -5,9 +5,9 @@ import { PhotoError } from './photo';
 
 /** What the app says for each API failure. Written to the user; never includes provider text. */
 export const errorMessages: Record<ApiErrorCode | 'NETWORK_ERROR', string> = {
-  // Also shown for reports without a photo (a proxy's own 4xx page lands here), so it never mentions one: photo
-  // problems have their own codes.
-  INVALID_REQUEST: "Something in the report didn't look right. Check the pin and your note, then try again.",
+  // Any request can get this (a proxy's own 4xx page lands here), address search and the pin's address included, so
+  // it names nothing the user may not have yet. A report gets its own wording from `messageForReport`.
+  INVALID_REQUEST: "Something about that request didn't look right. Reload the page and try again.",
   INVALID_PHOTO: "We couldn't read that photo. Try another one, or take a new photo.",
   INVALID_LOCATION: "That pin isn't a spot we can look up. Move it and try again.",
   OUTSIDE_PILOT_AREA: 'That pin is outside the pilot area. Move it inside the dashed circle and try again.',
@@ -26,6 +26,19 @@ export const errorMessages: Record<ApiErrorCode | 'NETWORK_ERROR', string> = {
   DETAILS_REQUIRED: "Without a photo, tell us what's broken in your note.",
   NETWORK_ERROR: "We couldn't reach Fix Please. Check your connection and try again.",
 };
+
+/**
+ * `messageFor`, for a failed report: the general error names what the report has, the photo only when there is one
+ * (photo problems have their own codes, but a proxy refusing the request lands here).
+ */
+export function messageForReport(error: unknown, hasPhoto: boolean): string | null {
+  if (error instanceof ApiRequestError && error.code === 'INVALID_REQUEST') {
+    return hasPhoto
+      ? "Something in the report didn't look right. Check the photo, pin, and note, then try again."
+      : "Something in the report didn't look right. Check the pin and your note, then try again.";
+  }
+  return messageFor(error);
+}
 
 /** The message to show for any error the lib throws, or `null` when the user cancelled. */
 export function messageFor(error: unknown): string | null {

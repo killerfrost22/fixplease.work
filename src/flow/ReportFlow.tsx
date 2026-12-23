@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { ArrowRight, LoaderCircle, Pencil, Siren, TriangleAlert, WifiOff } from 'lucide-react';
 import { DETAILS_MIN_LENGTH_WITHOUT_PHOTO, type Health, type Place, type ReportProgress } from '../../shared/types';
 import { ApiRequestError, fetchHealth, fetchLocationContext, requestInvestigation } from '../lib/api';
-import { errorMessages, messageFor } from '../lib/messages';
+import { errorMessages, messageForReport } from '../lib/messages';
 import type { PreparedPhoto } from '../lib/photo';
 import { PILOT } from '../lib/pilot';
 import { PaintRing, RING_PATH } from '../components/Mark';
@@ -248,7 +248,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
       if (controller.signal.aborted) return;
       const unavailable = caught instanceof ApiRequestError && caught.code === 'RESEARCH_UNAVAILABLE';
       if (unavailable) setHealth({ researchConfigured: false });
-      const message = messageFor(caught);
+      const message = messageForReport(caught, photo !== null);
       setState((current) => ({ ...current, phase: 'compose', error: message }));
       // Lookup being offline also turns the send button off, and a disabled button can't take focus: the notice does.
       // The whole send step comes into view, so the notice above the button isn't scrolled off the top.
