@@ -15,13 +15,15 @@ interface PhotoStepProps {
   /** The user chose to report without a photo. */
   withoutPhoto: boolean;
   onPhoto: (photo: PreparedPhoto) => void;
+  /** A pin the photo didn't suggest is already placed, so the photo's location suggests nothing. */
+  pinPlaced: boolean;
   onRemove: () => void;
   onSkip: () => void;
   onAddAfterAll: () => void;
   initialError?: string;
 }
 
-export function PhotoStep({ photo, withoutPhoto, onPhoto, onRemove, onSkip, onAddAfterAll, initialError }: PhotoStepProps) {
+export function PhotoStep({ photo, withoutPhoto, onPhoto, pinPlaced, onRemove, onSkip, onAddAfterAll, initialError }: PhotoStepProps) {
   const touch = useSyncExternalStore(
     (listener) => {
       coarsePointer.addEventListener('change', listener);
@@ -99,7 +101,11 @@ export function PhotoStep({ photo, withoutPhoto, onPhoto, onRemove, onSkip, onAd
             {photo.gps ? (
               <>
                 <MapPin size={18} aria-hidden="true" />
-                <span>This photo has a location. We’ll suggest that spot; you confirm it.</span>
+                <span>
+                  {pinPlaced
+                    ? 'This photo has a location, but you’ve already placed the pin, so we left it where it is.'
+                    : 'This photo has a location. We’ll suggest that spot; you confirm it.'}
+                </span>
               </>
             ) : (
               <span>No location in this photo. You’ll pick the spot next.</span>

@@ -199,6 +199,29 @@ test('a confirmed spot outlives its photo, but no longer says it came from one',
   await changeSpot();
 });
 
+test('a photo with a location added after the pin says it left the pin alone, and does', async ({ page }) => {
+  await startWithoutPhoto(page);
+  const photo = withExif(await drawPhoto(page), SPOT);
+  const leftAlone = page.getByText('This photo has a location, but you’ve already placed the pin, so we left it where it is.');
+
+  // Placed but not confirmed.
+  await placePinByCoordinates(page);
+  await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+  await page.getByRole('button', { name: 'Add a photo after all' }).click();
+  await pickPhoto(page, FIRST_PHOTO, photo);
+  await expect(leftAlone).toBeVisible();
+  await expect(page.getByText(/We’ll suggest that spot/)).toHaveCount(0);
+  await expect(page.getByText('From the coordinates you entered')).toBeVisible();
+
+  // Confirmed.
+  await confirmPin(page);
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await pickPhoto(page, FIRST_PHOTO, photo);
+  await expect(leftAlone).toBeVisible();
+  await expect(page.getByText(/We’ll suggest that spot/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Change the spot' })).toBeVisible();
+});
+
 test('Cancel while the lookup runs goes back to the form and keeps the pin and note', async ({ page }) => {
   await composeWithoutPhoto(page);
   // Hold the report request, so Cancel always lands while the lookup is still running.

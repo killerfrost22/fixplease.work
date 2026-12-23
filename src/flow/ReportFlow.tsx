@@ -336,6 +336,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
                 photo={photo}
                 withoutPhoto={withoutPhoto}
                 onPhoto={choosePhoto}
+                pinPlaced={pin.point !== null && pin.source !== 'photo'}
                 onRemove={removePhoto}
                 onSkip={skipPhoto}
                 onAddAfterAll={addPhotoAfterAll}
