@@ -198,7 +198,16 @@ test('what the user searches for, pins, and writes never goes into a URL', async
 });
 
 test('a HEIC photo opens even where the browser can’t read HEIC, under the site’s Content-Security-Policy', async ({ page }) => {
-  // Chromium has no HEIC decoder, so the page converts it with heic-to on the device, in a worker.
+  // Safari reads HEIC itself, so every browser's own decoder is made to refuse it here: the page then converts the
+  // photo with heic-to on the device, in a worker started from a blob: URL, as Chrome and Android always do.
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    // The wrapper passes its arguments through unchanged; TypeScript can't express that over the overloads.
+    window.createImageBitmap = ((...args: Parameters<typeof decode>) =>
+      args[0] instanceof Blob && args[0].type === 'image/heic'
+        ? Promise.reject(new DOMException('The source image could not be decoded.', 'InvalidStateError'))
+        : decode(...args)) as typeof window.createImageBitmap;
+  });
   await page.goto('/');
   const heic = readFileSync(new URL('./pothole.heic', import.meta.url));
   await pickPhoto(page, FIRST_PHOTO, heic, { name: 'IMG_0001.HEIC', mimeType: 'image/heic' });

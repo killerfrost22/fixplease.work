@@ -30,7 +30,9 @@ export const test = base.extend({
   },
   context: async ({ context }, use) => {
     await context.route(
-      (url) => url.hostname !== '127.0.0.1' && !url.hostname.endsWith('.localhost'),
+      // Only the network: WebKit routes blob: URLs too (with no hostname), and aborting one kills the HEIC decoder's
+      // worker, which the page starts from a blob: URL.
+      (url) => /^https?:$/.test(url.protocol) && url.hostname !== '127.0.0.1' && !url.hostname.endsWith('.localhost'),
       (route) =>
         route.request().resourceType() === 'image'
           ? route.fulfill({ status: 200, contentType: 'image/png', body: BLANK_PNG })
