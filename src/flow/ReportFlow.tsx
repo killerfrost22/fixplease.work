@@ -104,11 +104,18 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
   const noteHeading = useRef<HTMLHeadingElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const errorNotice = useRef<HTMLDivElement>(null);
+  const sendStep = useRef<HTMLLIElement>(null);
   const [cancelled, setCancelled] = useState(false);
   /** The server's progress events for the report running now. */
   const [progress, setProgress] = useState<ReportProgress[]>(() => scene?.progress ?? []);
-  /** Where focus goes once the change that asked for it has rendered. A new object each time, so a repeat counts. */
-  const [focusRequest, setFocusRequest] = useState<{ target: RefObject<HTMLElement | null> } | null>(null);
+  /**
+   * Where focus goes once the change that asked for it has rendered, and what to scroll into view (the target itself
+   * unless `reveal` says otherwise). A new object each time, so a repeat counts.
+   */
+  const [focusRequest, setFocusRequest] = useState<{
+    target: RefObject<HTMLElement | null>;
+    reveal: RefObject<HTMLElement | null>;
+  } | null>(null);
 
   // Focus moves in the same commit that renders its target: the target exists by then (it may be rendered by that
   // very change, as the send button is after a failed lookup), and no key the user presses can land in between and be
@@ -118,11 +125,11 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
     if (!element) return;
     element.focus({ preventScroll: true });
     const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    element.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    (focusRequest.reveal.current ?? element).scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
   }, [focusRequest]);
 
-  function focusAndReveal(target: RefObject<HTMLElement | null>) {
-    setFocusRequest({ target });
+  function focusAndReveal(target: RefObject<HTMLElement | null>, reveal = target) {
+    setFocusRequest({ target, reveal });
   }
 
   useEffect(() => {
@@ -244,7 +251,8 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
       const message = messageFor(caught);
       setState((current) => ({ ...current, phase: 'compose', error: message }));
       // Lookup being offline also turns the send button off, and a disabled button can't take focus: the notice does.
-      focusAndReveal(unavailable ? errorNotice : submitButton);
+      // The whole send step comes into view, so the notice above the button isn't scrolled off the top.
+      focusAndReveal(unavailable ? errorNotice : submitButton, sendStep);
     }
   }
 
@@ -252,7 +260,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
     requestAbort.current?.abort();
     setCancelled(true);
     setState((current) => ({ ...current, phase: 'compose', error: null }));
-    focusAndReveal(submitButton);
+    focusAndReveal(submitButton, sendStep);
   }
 
   function startOver() {
@@ -411,7 +419,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
             </Step>
 
             {noteStatus === 'active' && (
-              <li className="step step--send">
+              <li ref={sendStep} className="step step--send">
                 <span className="step-num" aria-hidden="true">
                   04
                 </span>

@@ -92,6 +92,10 @@
   padding-bottom: var(--space-5);
 }
 
+.step--send {
+  scroll-margin-top: var(--space-5);
+}
+
 .step--send .step-num {
   border-color: var(--ink);
   background: var(--card);

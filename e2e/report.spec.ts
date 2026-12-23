@@ -362,6 +362,31 @@ test('when the lookup turns out to be offline, focus goes to the notice, since t
   await expect(notice).toBeFocused();
 });
 
+for (const width of [320, 375]) {
+  test(`after a failed lookup the notice and the send button are both in view at ${width} px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width, height: 640 });
+    await composeWithoutPhoto(page);
+    await page.route('**/api/investigate', (route) =>
+      route.fulfill({
+        status: 429,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Too many.', code: 'RESEARCH_RATE_LIMITED' }),
+      }),
+    );
+    await sendButton(page).click();
+
+    const notice = page.getByRole('alert').filter({ hasText: 'That didn’t work.' });
+    await expect(notice).toBeVisible(RESULT_WAIT);
+    await expect(sendButton(page)).toBeFocused();
+    for (const element of [notice, sendButton(page)]) {
+      const box = (await element.boundingBox())!;
+      expect(box.y, 'top edge in view').toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height, 'bottom edge in view').toBeLessThanOrEqual(640);
+    }
+  });
+}
+
 test('with research not configured, the page says so and the send button stays off', async ({ page }) => {
   await startWithoutPhoto(page, `${NO_RESEARCH_URL}/`);
   const banner = page.getByRole('status').filter({ hasText: 'Report lookup is offline right now.' });
