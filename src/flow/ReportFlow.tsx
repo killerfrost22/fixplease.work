@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowRight, LoaderCircle, Pencil, Siren, TriangleAlert, WifiOff } from 'lucide-react';
 import { DETAILS_MIN_LENGTH_WITHOUT_PHOTO, type Health, type Place, type ReportProgress } from '../../shared/types';
 import { ApiRequestError, fetchHealth, fetchLocationContext, requestInvestigation } from '../lib/api';
@@ -216,7 +217,9 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
         setHealth({ researchConfigured: false });
       }
       const message = messageFor(caught);
-      setState((current) => ({ ...current, phase: 'compose', error: message }));
+      // Rendered now, not batched: outside an event handler React may commit after the next frame (Safari does
+      // that here), and then the send button the focus goes back to doesn't exist yet.
+      flushSync(() => setState((current) => ({ ...current, phase: 'compose', error: message })));
       focusAndReveal(submitButton);
     }
   }

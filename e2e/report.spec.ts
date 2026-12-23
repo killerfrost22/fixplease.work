@@ -186,6 +186,23 @@ test('Cancel while the lookup runs goes back to the form and keeps the pin and n
   await expect(page.getByRole('textbox', { name: 'What’s broken, and where exactly?' })).toHaveValue(NOTE);
 });
 
+test('a failed lookup says so, keeps the pin and note, and puts focus back on the send button', async ({ page }) => {
+  await composeWithoutPhoto(page);
+  await page.route('**/api/investigate', (route) =>
+    route.fulfill({
+      status: 502,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Lookup failed.', code: 'RESEARCH_FAILED' }),
+    }),
+  );
+  await sendButton(page).click();
+
+  await expect(page.getByRole('alert')).toHaveText(/We couldn't finish finding who fixes this\. Try again\./, RESULT_WAIT);
+  await expect(sendButton(page)).toBeFocused();
+  await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'What’s broken, and where exactly?' })).toHaveValue(NOTE);
+});
+
 test('with research not configured, the page says so and the send button stays off', async ({ page }) => {
   await startWithoutPhoto(page, `${NO_RESEARCH_URL}/`);
   const banner = page.getByRole('status').filter({ hasText: 'Report lookup is offline right now.' });
