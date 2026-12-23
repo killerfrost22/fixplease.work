@@ -299,13 +299,15 @@ test('another site can’t use up a visitor’s lookups with posts the browser s
 test('a body over 6 MB is 413 PAYLOAD_TOO_LARGE; other endpoints cap at 16 kB', async () => {
   const base = await start(fakeDeps());
   const huge = JSON.stringify({ ...REQUEST, photoDataUrl: 'x'.repeat(6 * 1024 * 1024) });
-  await expectError(await investigate(base, { body: huge }), 413, 'PAYLOAD_TOO_LARGE');
-  const response = await fetch(`${base}/api/health`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ padding: 'x'.repeat(17 * 1024) }),
-  });
-  await expectError(response, 413, 'PAYLOAD_TOO_LARGE');
+  const report = await investigate(base, { body: huge });
+  assert.equal(report.status, 413);
+  assert.deepEqual(await report.json(), { error: 'That photo is too large to send. Try a smaller photo.', code: 'PAYLOAD_TOO_LARGE' });
+  // Only a report carries a photo; a lookup that's too large says so without mentioning one.
+  for (const path of ['/api/health', '/api/locations/search']) {
+    const response = await post(`${base}${path}`, { query: 'x'.repeat(17 * 1024) });
+    assert.equal(response.status, 413, path);
+    assert.deepEqual(await response.json(), { error: 'That request is too large to send.', code: 'PAYLOAD_TOO_LARGE' }, path);
+  }
 });
 
 test('malformed JSON is 400 INVALID_REQUEST', async () => {

@@ -460,7 +460,10 @@ export function createApp(deps: AppDeps): Express {
     // body-parser errors carry a `type`; their raw `body` is never logged or echoed.
     const type = typeof error === 'object' && error !== null && 'type' in error ? String(error.type) : '';
     if (type === 'entity.too.large') {
-      const tooLarge = new ApiError(413, 'That photo is too large to send. Try a smaller photo.', 'PAYLOAD_TOO_LARGE');
+      // Only a report carries a photo; every other endpoint takes a small JSON body.
+      const message =
+        req.path === '/api/investigate' ? 'That photo is too large to send. Try a smaller photo.' : 'That request is too large to send.';
+      const tooLarge = new ApiError(413, message, 'PAYLOAD_TOO_LARGE');
       res.status(413).json(tooLarge.toBody());
       return;
     }
