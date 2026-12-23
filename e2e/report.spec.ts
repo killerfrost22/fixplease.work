@@ -18,21 +18,21 @@ import {
   writeNote,
 } from './test';
 
-/** A JPEG the browser draws, without metadata of its own. */
-async function drawPhoto(page: Page): Promise<Buffer> {
-  const drawn = await page.evaluate(() => {
+/** A JPEG the browser draws, without metadata of its own. `ground` sets the road's color, to tell photos apart. */
+async function drawPhoto(page: Page, ground = '#4a4d50'): Promise<Buffer> {
+  const drawn = await page.evaluate((fill) => {
     const canvas = document.createElement('canvas');
     canvas.width = 800;
     canvas.height = 600;
     const context = canvas.getContext('2d')!;
-    context.fillStyle = '#4a4d50';
+    context.fillStyle = fill;
     context.fillRect(0, 0, 800, 600);
     context.fillStyle = '#1d1e1f';
     context.beginPath();
     context.ellipse(420, 320, 200, 110, -0.2, 0, Math.PI * 2);
     context.fill();
     return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
-  });
+  }, ground);
   return Buffer.from(drawn, 'base64');
 }
 
@@ -201,6 +201,29 @@ test('a photo that finishes decoding while the user types never takes the focus 
   await page.keyboard.type('by the bus stop.');
   await expect(note).toHaveValue('Eastbound lane, by the bus stop.');
   await expect(note).toBeFocused();
+});
+
+test('a replacement that finishes decoding after sending never stands in for the photo that was sent', async ({ page }) => {
+  const decoding = await holdNextDecode(page);
+  await page.goto('/');
+  const first = await drawPhoto(page);
+  await pickPhoto(page, FIRST_PHOTO, first);
+  await placePinByCoordinates(page);
+  await confirmPin(page);
+  await page.getByRole('textbox', { name: /Where exactly/ }).fill('Eastbound lane.');
+
+  await decoding.hold();
+  await pickPhoto(page, /^Replace$/, await drawPhoto(page, '#8a6d3b'));
+  const posted = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/investigate'));
+  await sendButton(page).click();
+  const sent = ((await posted).postDataJSON() as InvestigationRequest).photoDataUrl;
+  await decoding.release();
+
+  const result = page.getByRole('region', { name: OFFICE });
+  await expect(result.getByRole('heading', { name: OFFICE })).toBeVisible(RESULT_WAIT);
+  // The photo beside the report, and the one to attach, are the one Gemini read.
+  await expect(page.getByRole('img', { name: 'Your photo of the problem' })).toHaveAttribute('src', sent!);
+  await expect(result.locator('img.send-thumb')).toHaveAttribute('src', sent!);
 });
 
 test('a spot the photo only suggested goes away with the photo', async ({ page }) => {

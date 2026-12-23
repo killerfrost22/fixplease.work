@@ -153,6 +153,9 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
   }
 
   function choosePhoto(next: PreparedPhoto) {
+    // A replacement that finishes decoding after the report was sent would show and attach a photo the report never
+    // described, so the one that was sent stays.
+    if (latest.current.phase !== 'compose') return;
     setState((current) => ({
       ...current,
       photo: next,
