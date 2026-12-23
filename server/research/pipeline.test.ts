@@ -890,6 +890,33 @@ describe('reports without a photo', () => {
     assert.ok(result.warnings.includes("Map facts for this spot didn't load in time, so this answer is based on the address and your note."));
     assert.doesNotMatch(JSON.stringify(result), PHOTO_WORDS);
   });
+
+  it('drops every form of the photo words, not just the base ones', async () => {
+    const h = harness({
+      format: [
+        () =>
+          json(
+            formatInteraction(
+              draft({
+                organization: null,
+                issue: {
+                  kind: 'pothole',
+                  title: 'Pothole',
+                  summary: 'The pothole was photographed from the curb. It is about a foot wide.',
+                  spot: 'Where the pics were snapped',
+                  observations: ['Visible in the imagery', 'About a foot wide'],
+                },
+              }),
+            ),
+          ),
+      ],
+    });
+    const result = await runInvestigation(noPhoto, {}, h.deps);
+    assert.equal(result.issue.summary, 'It is about a foot wide.');
+    assert.equal(result.issue.spot, null);
+    assert.deepEqual(result.issue.observations, ['About a foot wide']);
+    assert.doesNotMatch(JSON.stringify(result), /photo|picture|image|\bpics?\b/i);
+  });
 });
 
 describe('pilot sites', () => {

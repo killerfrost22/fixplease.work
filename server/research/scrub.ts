@@ -38,7 +38,8 @@ function sentenceIsClean(sentence: string, allowed: VerifiedValues, allowedUrls:
   return true;
 }
 
-const PHOTO_WORDS = /\b(?:photos?|photographs?|pictures?|pictured|images?|snapshots?)\b/i;
+// Every form of the words: "photographed" and "pics" talk about a photo as much as "photo" does.
+const PHOTO_WORDS = /\b(?:photo\w*|pics?|pictur\w*|imag(?:e|es|ed|ery)|snapshots?)\b/i;
 
 /**
  * Removes every sentence of model-written text that carries an email address, phone number, or link the server
