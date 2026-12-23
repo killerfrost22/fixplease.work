@@ -228,7 +228,7 @@ npm run build     # type check + production build into dist/
 
 Tests sit next to the code they test as `*.test.ts`: server tests under `server/`, shared ones under `shared/`, client tests in `src/lib/`.
 
-End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes, and in WebKit (Safari's engine) as an iPhone: the report with and without a photo (checking the uploaded photo has no metadata left), the whole flow by keyboard, Cancel, the offline banner, axe on every page and step, and the service worker, including opening the kept page when the network is too slow. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
+End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes, and in WebKit (Safari's engine) as an iPhone: the report with and without a photo (checking the uploaded photo has no metadata left, even from an encoder that adds its own as Safari's does), a removed or replaced photo taking its suggested spot with it, the whole flow by keyboard, Cancel, a failed lookup, the offline banner, axe on every page and step, and the service worker, including opening the kept page when the network is too slow. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
 
 ```sh
 npx playwright install chromium webkit   # once
