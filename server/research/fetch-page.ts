@@ -74,17 +74,22 @@ for (const [network, prefix] of [
   blockedV4.addSubnet(network, prefix, 'ipv4');
 }
 
+/**
+ * Every public IPv6 address is global unicast (2000::/3); everything outside it is loopback, unspecified, local, link-
+ * local, multicast, reserved, or a translation prefix to some IPv4 address, such as local-use NAT64 (64:ff9b:1::/48) and
+ * IPv4-translated addresses (::ffff:0:a.b.c.d), which can lead to a private network. IPv4-mapped and well-known NAT64
+ * addresses are checked by the IPv4 address inside them, before this.
+ */
+const globalV6 = new BlockList();
+globalV6.addSubnet('2000::', 3, 'ipv6');
+
+/** Ranges inside 2000::/3 that aren't public web hosts (IANA's special-purpose registry). */
 const blockedV6 = new BlockList();
 for (const [network, prefix] of [
-  ['::', 96], // unspecified, loopback, IPv4-compatible
-  ['100::', 64], // discard
-  ['2001::', 32], // Teredo tunnels can reach arbitrary IPv4 hosts
-  ['2001:db8::', 32],
+  ['2001::', 23], // IETF protocol assignments, Teredo (2001::/32) included: it tunnels to arbitrary IPv4 hosts
+  ['2001:db8::', 32], // documentation
   ['2002::', 16], // 6to4 embeds an IPv4 address
-  ['fc00::', 7], // unique local (ULA)
-  ['fe80::', 10], // link-local
-  ['fec0::', 10], // old site-local
-  ['ff00::', 8], // multicast
+  ['3fff::', 20], // documentation
 ] as const) {
   blockedV6.addSubnet(network, prefix, 'ipv6');
 }
@@ -109,7 +114,7 @@ function ipv6Hextets(address: string): number[] | null {
   return values.some(Number.isNaN) ? null : values;
 }
 
-/** True when the address is public unicast: not loopback, private, link-local, CGNAT, multicast, or ULA. */
+/** True when the address is public unicast: not loopback, private, link-local, CGNAT, multicast, ULA, or reserved. */
 export function isPublicAddress(address: string): boolean {
   const bare = address.replace(/^\[|\]$/g, '').split('%')[0];
   const family = isIP(bare);
@@ -124,7 +129,7 @@ export function isPublicAddress(address: string): boolean {
     const v4 = [hextets[6] >> 8, hextets[6] & 0xff, hextets[7] >> 8, hextets[7] & 0xff].join('.');
     return !blockedV4.check(v4, 'ipv4');
   }
-  return !blockedV6.check(bare, 'ipv6');
+  return globalV6.check(bare, 'ipv6') && !blockedV6.check(bare, 'ipv6');
 }
 
 export const systemResolver: Resolver = async (hostname) => dnsLookup(hostname, { all: true, verbatim: true });

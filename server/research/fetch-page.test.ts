@@ -63,8 +63,24 @@ describe('isPublicAddress', () => {
     }
   });
 
+  it('rejects IPv6 outside global unicast, where translators can reach private IPv4 addresses', () => {
+    for (const address of [
+      '64:ff9b:1::a9fe:a9fe', // local-use NAT64 to 169.254.169.254
+      '64:ff9b:1:ffff::7f00:1',
+      '::ffff:0:7f00:1', // IPv4-translated 127.0.0.1
+      '::ffff:0:a9fe:a9fe',
+      '100:0:0:1::1', // dummy prefix
+      '5f00::1', // SRv6 segment identifiers
+      '4000::1', // unassigned
+      '2001:2::1', // benchmarking, inside 2001::/23
+      '3fff::1', // documentation
+    ]) {
+      assert.equal(isPublicAddress(address), false, address);
+    }
+  });
+
   it('accepts ordinary public addresses', () => {
-    for (const address of [PUBLIC_IP, '8.8.8.8', '2606:4700:4700::1111', '::ffff:93.184.216.34']) {
+    for (const address of [PUBLIC_IP, '8.8.8.8', '2606:4700:4700::1111', '2a00:1450:4001::200e', '::ffff:93.184.216.34', '64:ff9b::808:808']) {
       assert.equal(isPublicAddress(address), true, address);
     }
   });
@@ -82,6 +98,7 @@ describe('fetchPage', () => {
       'http://[::1]/',
       'http://192.168.1.1/admin',
       'http://169.254.169.254/latest/meta-data/',
+      'http://[64:ff9b:1::a9fe:a9fe]/latest/meta-data/',
       'file:///etc/passwd',
       'ftp://www.city.gov/',
       'https://www.city.gov:8443/',
