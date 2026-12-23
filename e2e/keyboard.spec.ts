@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { OFFICE, OFFICE_EMAIL, SPOT } from './data';
-import { expect, investigating, NOTE, RESULT_WAIT, sendButton, test } from './test';
+import { confirmPin, expect, investigating, NOTE, placePinByCoordinates, RESULT_WAIT, sendButton, startWithoutPhoto, test } from './test';
 
 /** Fails unless the focused element shows a focus ring (an outline or a box shadow) for keyboard focus. */
 async function expectFocusRing(page: Page) {
@@ -30,6 +30,24 @@ async function tabTo(page: Page, target: Locator, maxPresses = 80) {
   }
   throw new Error(`${maxPresses} presses of Tab never reached ${target}`);
 }
+
+test('a key pressed right after a step moves focus is never undone, even when frames come slowly', async ({ page }) => {
+  // A busy phone can take a long time to draw its next frame; nothing may wait for one before moving focus.
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = (callback) => window.setTimeout(() => callback(performance.now()), 400);
+  });
+  await startWithoutPhoto(page);
+  await placePinByCoordinates(page);
+  await confirmPin(page);
+  // Confirming moves focus to the note step's heading, so a Tab right away goes on from there into the step (to a clue
+  // button, or in Safari, which tabs to buttons only on request, to the note), and stays there once the slow frame comes.
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(600);
+  const heading = page.getByRole('heading', { name: 'Step 3: What’s broken' });
+  const step = page.getByRole('listitem').filter({ has: heading });
+  await expect(heading).not.toBeFocused();
+  await expect(step.locator(':focus')).toHaveCount(1);
+});
 
 test('the whole report works from the keyboard, with focus always visible', async ({ page, browserName }) => {
   // Safari's Tab skips links unless "Press Tab to highlight each item on a webpage" is on (Option-Tab otherwise,

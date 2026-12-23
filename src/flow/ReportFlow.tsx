@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowRight, LoaderCircle, Pencil, Siren, TriangleAlert, WifiOff } from 'lucide-react';
 import { DETAILS_MIN_LENGTH_WITHOUT_PHOTO, type Health, type Place, type ReportProgress } from '../../shared/types';
 import { ApiRequestError, fetchHealth, fetchLocationContext, requestInvestigation } from '../lib/api';
@@ -21,16 +20,6 @@ const OFFLINE_MESSAGE = errorMessages.RESEARCH_UNAVAILABLE;
 /** For a photo that goes away: a pin its GPS only suggested goes with it; a pin the user confirmed or moved stays. */
 function keepUnlessPhotoSuggested(pin: PinState): PinState {
   return pin.source === 'photo' && !pin.confirmed ? EMPTY_PIN : pin;
-}
-
-function focusAndReveal(ref: RefObject<HTMLElement | null>) {
-  requestAnimationFrame(() => {
-    const element = ref.current;
-    if (!element) return;
-    element.focus({ preventScroll: true });
-    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    element.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
-  });
 }
 
 type StepStatus = 'active' | 'done' | 'locked';
@@ -107,6 +96,23 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
   const [cancelled, setCancelled] = useState(false);
   /** The server's progress events for the report running now. */
   const [progress, setProgress] = useState<ReportProgress[]>(() => scene?.progress ?? []);
+  /** Where focus goes once the change that asked for it has rendered. A new object each time, so a repeat counts. */
+  const [focusRequest, setFocusRequest] = useState<{ target: RefObject<HTMLElement | null> } | null>(null);
+
+  // Focus moves in the same commit that renders its target: the target exists by then (it may be rendered by that
+  // very change, as the send button is after a failed lookup), and no key the user presses can land in between and be
+  // undone, as it could while waiting for the next frame.
+  useLayoutEffect(() => {
+    const element = focusRequest?.target.current;
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    element.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  }, [focusRequest]);
+
+  function focusAndReveal(target: RefObject<HTMLElement | null>) {
+    setFocusRequest({ target });
+  }
 
   useEffect(() => {
     if (scene?.health) return;
@@ -217,9 +223,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
         setHealth({ researchConfigured: false });
       }
       const message = messageFor(caught);
-      // Rendered now, not batched: outside an event handler React may commit after the next frame (Safari does
-      // that here), and then the send button the focus goes back to doesn't exist yet.
-      flushSync(() => setState((current) => ({ ...current, phase: 'compose', error: message })));
+      setState((current) => ({ ...current, phase: 'compose', error: message }));
       focusAndReveal(submitButton);
     }
   }
