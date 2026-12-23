@@ -49,6 +49,32 @@ test('a report without a photo ends with the office, its sources, and the email 
 });
 
 test('photo GPS suggests a pin the user confirms, and the photo is sent without its metadata', async ({ page }) => {
+  // Safari's JPEG encoder (Apple's ImageIO) writes an EXIF block and a Photoshop block into every canvas JPEG. Every
+  // engine here encodes like that for this test, so the upload is checked against the encoder that adds the most.
+  await page.addInitScript(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    const segment = (marker: number, text: string) => {
+      const length = text.length + 2;
+      return [0xff, marker, length >> 8, length & 0xff, ...Array.from(text, (char) => char.charCodeAt(0))];
+    };
+    const added = new Uint8Array([
+      ...segment(0xe1, 'Exif\0\0MM\0*\0\0\0\x08\0\0'),
+      ...segment(0xed, 'Photoshop 3.0\x008BIM'),
+    ]);
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...rest) {
+      encode.call(
+        this,
+        (blob) => {
+          if (blob?.type !== 'image/jpeg') return callback(blob);
+          void blob.arrayBuffer().then((bytes) => {
+            const jpeg = new Uint8Array(bytes);
+            callback(new Blob([jpeg.subarray(0, 2), added, jpeg.subarray(2)], { type: blob.type }));
+          });
+        },
+        ...rest,
+      );
+    };
+  });
   await page.goto('/');
   // The browser draws the photo; the test adds a phone's EXIF (camera, time, GPS at the spot).
   const drawn = await page.evaluate(() => {
@@ -95,6 +121,7 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
   expect(body.photoDataUrl).toMatch(/^data:image\/jpeg;base64,/);
   const sent = Buffer.from(body.photoDataUrl!.split(',')[1], 'base64');
   expect(jpegMarkers(sent)).not.toContain(0xe1);
+  expect(jpegMarkers(sent)).not.toContain(0xed);
   expect(await exifr.parse(sent)).toBeUndefined();
   expect(await exifr.gps(sent)).toBeUndefined();
   expect(sent.includes(CAMERA_MAKE)).toBe(false);
