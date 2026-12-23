@@ -13,9 +13,14 @@ import { NoteStep } from './NoteStep';
 import { PhotoStep } from './PhotoStep';
 import { PinStep, UNNAMED_PLACE_LABEL } from './PinStep';
 import { ResultView } from './ResultView';
-import { EMPTY_FLOW, type FlowState, type PinState, type Scene } from './state';
+import { EMPTY_FLOW, EMPTY_PIN, type FlowState, type PinState, type Scene } from './state';
 
 const OFFLINE_MESSAGE = errorMessages.RESEARCH_UNAVAILABLE;
+
+/** For a photo that goes away: a pin its GPS only suggested goes with it; a pin the user confirmed or moved stays. */
+function keepUnlessPhotoSuggested(pin: PinState): PinState {
+  return pin.source === 'photo' && !pin.confirmed ? EMPTY_PIN : pin;
+}
 
 function focusAndReveal(ref: RefObject<HTMLElement | null>) {
   requestAnimationFrame(() => {
@@ -131,8 +136,18 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
   }
 
   function choosePhoto(next: PreparedPhoto) {
-    setState((current) => ({ ...current, photo: next, withoutPhoto: false, error: null }));
+    setState((current) => ({
+      ...current,
+      photo: next,
+      withoutPhoto: false,
+      pin: keepUnlessPhotoSuggested(current.pin),
+      error: null,
+    }));
     if (!pin.confirmed) focusAndReveal(pinHeading);
+  }
+
+  function removePhoto() {
+    setState((current) => ({ ...current, photo: null, pin: keepUnlessPhotoSuggested(current.pin) }));
   }
 
   function skipPhoto() {
@@ -310,7 +325,7 @@ export function ReportFlow({ scene }: { scene?: Scene }) {
                 photo={photo}
                 withoutPhoto={withoutPhoto}
                 onPhoto={choosePhoto}
-                onRemove={() => setState((current) => ({ ...current, photo: null }))}
+                onRemove={removePhoto}
                 onSkip={skipPhoto}
                 onAddAfterAll={addPhotoAfterAll}
                 initialError={scene?.photoError}

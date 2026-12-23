@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import exifr from 'exifr';
 import type { InvestigationRequest } from '../shared/types.js';
 import { OFFICE, OFFICE_EMAIL, SPOT, SPOT_LABEL } from './data';
@@ -16,6 +17,24 @@ import {
   test,
   writeNote,
 } from './test';
+
+/** A JPEG the browser draws, without metadata of its own. */
+async function drawPhoto(page: Page): Promise<Buffer> {
+  const drawn = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 600;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#4a4d50';
+    context.fillRect(0, 0, 800, 600);
+    context.fillStyle = '#1d1e1f';
+    context.beginPath();
+    context.ellipse(420, 320, 200, 110, -0.2, 0, Math.PI * 2);
+    context.fill();
+    return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+  });
+  return Buffer.from(drawn, 'base64');
+}
 
 test('a report without a photo ends with the office, its sources, and the email filled in', async ({ page }) => {
   await startWithoutPhoto(page);
@@ -77,20 +96,7 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
   });
   await page.goto('/');
   // The browser draws the photo; the test adds a phone's EXIF (camera, time, GPS at the spot).
-  const drawn = await page.evaluate(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 800;
-    canvas.height = 600;
-    const context = canvas.getContext('2d')!;
-    context.fillStyle = '#4a4d50';
-    context.fillRect(0, 0, 800, 600);
-    context.fillStyle = '#1d1e1f';
-    context.beginPath();
-    context.ellipse(420, 320, 200, 110, -0.2, 0, Math.PI * 2);
-    context.fill();
-    return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
-  });
-  const photo = withExif(Buffer.from(drawn, 'base64'), SPOT);
+  const photo = withExif(await drawPhoto(page), SPOT);
   expect(await exifr.gps(photo)).toEqual({ latitude: expect.closeTo(SPOT.latitude, 6), longitude: expect.closeTo(SPOT.longitude, 6) });
 
   const reverse = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/locations/reverse');
@@ -130,6 +136,35 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
   await expect(result.getByRole('heading', { name: OFFICE })).toBeVisible(RESULT_WAIT);
   await expect(result.getByRole('textbox', { name: 'Message' })).toHaveValue(/I've attached a photo\./);
   await expect(result.getByRole('button', { name: 'Save photo' })).toBeVisible();
+});
+
+test('a spot the photo only suggested goes away with the photo', async ({ page }) => {
+  await page.goto('/');
+  const drawn = await drawPhoto(page);
+  const pick = async (button: RegExp, buffer: Buffer) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: button }).click();
+    await (await chooser).setFiles({ name: 'pothole.jpg', mimeType: 'image/jpeg', buffer });
+  };
+  const suggestion = page.getByText('From your photo’s location');
+
+  await pick(/^(From your library|Choose a photo)$/, withExif(drawn, SPOT));
+  await expect(suggestion).toBeVisible();
+  await expect(page.getByText(SPOT_LABEL)).toBeVisible();
+  // Replaced with a photo that has no location: nothing is suggested, the old photo's spot included.
+  await pick(/^Replace$/, drawn);
+  await expect(page.getByText('No location in this photo. You’ll pick the spot next.')).toBeVisible();
+  await expect(suggestion).toHaveCount(0);
+  await expect(page.getByText(SPOT_LABEL)).toHaveCount(0);
+
+  // Removed, then reported without a photo: no spot from it, and no word about a photo where the pin goes.
+  await pick(/^Replace$/, withExif(drawn, SPOT));
+  await expect(suggestion).toBeVisible();
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('button', { name: 'Report without a photo' }).click();
+  await expect(page.getByText('No photo.')).toBeVisible();
+  await expect(page.getByText(SPOT_LABEL)).toHaveCount(0);
+  await expect(page.getByText(/your photo/i)).toHaveCount(0);
 });
 
 test('Cancel while the lookup runs goes back to the form and keeps the pin and note', async ({ page }) => {
