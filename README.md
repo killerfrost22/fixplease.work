@@ -171,7 +171,7 @@ Demoing on shared venue Wi-Fi? Everyone shows up as one address, so raise `RESEA
 server/                    Express API (run with tsx)
   index.ts                 Entry: loads .env, wires the real services, listens on HOST:PORT
   app.ts                   Routes, rate limits, same-origin check, captcha check, report progress as Server-Sent
-                           Events, serves dist/ in production
+                           Events, security headers (Content-Security-Policy), serves dist/ in production
   pilot-shell.ts           A pilot host's app shell: its own title, description, and share image
   config.ts                Reads PORT, HOST, TRUST_PROXY, RENDER, RESEARCH_RATE_LIMIT
   captcha.ts               Self-hosted ALTCHA proof-of-work challenges, single-use
@@ -228,7 +228,7 @@ npm run build     # type check + production build into dist/
 
 Tests sit next to the code they test as `*.test.ts`: server tests under `server/`, shared ones under `shared/`, client tests in `src/lib/`.
 
-End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes, and in WebKit (Safari's engine) as an iPhone: the report with and without a photo (checking the uploaded photo has no metadata left, even from an encoder that adds its own as Safari's does), a removed or replaced photo taking its suggested spot with it, a photo that finishes decoding late, the whole flow by keyboard, Cancel, a failed lookup (focus, and the error in view at 320 px), the offline banner, axe on every page and step, and the service worker, including opening the kept page when the network is too slow. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
+End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes, and in WebKit (Safari's engine) as an iPhone: the report with and without a photo (checking the uploaded photo has no metadata left, even from an encoder that adds its own as Safari's does), a removed or replaced photo taking its suggested spot with it, a photo that finishes decoding late, the whole flow by keyboard, Cancel, a failed lookup (focus, and the error in view at 320 px), the offline banner, axe on every page and step, the service worker, including opening the kept page when the network is too slow, a HEIC photo converted on the device, and that no search, pin, note, or email text ever appears in a URL. Every test runs under the server's Content-Security-Policy and fails on any violation. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
 
 ```sh
 npx playwright install chromium webkit   # once
@@ -310,6 +310,7 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 - Your browser keeps a copy of the site's page, code, and fonts (a service worker) so it opens faster and offline. Nothing from a report is stored.
 - The bot check is a self-hosted proof of work (ALTCHA) that runs quietly in the browser.
 - Searches, pins, and notes travel in request bodies, never in URLs. Render and Cloudflare may log each request's time, IP address, method, and path (`POST /api/locations/search`); searches and pins are never part of that. The Privacy page says so.
+- The server sends a Content-Security-Policy (`CONTENT_SECURITY_POLICY` in `server/app.ts`): scripts, fonts, and requests come only from the site itself, and nothing runs strings as code (so HEIC photos use heic-to's `csp` build). Styles may also be inline (Leaflet, Google's search suggestions), images `data:` or OpenStreetMap's tiles, and workers `blob:` (the HEIC decoder's). Adding anything from another origin means adding it there; the end-to-end tests fail on any violation.
 
 **Not for emergencies.** If someone is hurt, or wires are down, call your local emergency number.
 

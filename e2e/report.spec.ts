@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import exifr from 'exifr';
 import type { Coordinates, InvestigationRequest, PlaceSearchRequest } from '../shared/types.js';
@@ -141,10 +142,10 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
 const FIRST_PHOTO = /^(From your library|Choose a photo)$/;
 
 /** Picks `buffer` as the photo through the button named `button` (the first pick, or Replace). */
-async function pickPhoto(page: Page, button: RegExp, buffer: Buffer) {
+async function pickPhoto(page: Page, button: RegExp, buffer: Buffer, file = { name: 'pothole.jpg', mimeType: 'image/jpeg' }) {
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: button }).click();
-  await (await chooser).setFiles({ name: 'pothole.jpg', mimeType: 'image/jpeg', buffer });
+  await (await chooser).setFiles({ ...file, buffer });
 }
 
 test('what the user searches for, pins, and writes never goes into a URL', async ({ page, context }) => {
@@ -194,6 +195,17 @@ test('what the user searches for, pins, and writes never goes into a URL', async
     for (const text of sensitive) expect(readable, `${url} contains "${text}"`).not.toContain(text);
   }
   for (const url of apiCalls) expect(new URL(url).search, url).toBe('');
+});
+
+test('a HEIC photo opens even where the browser can’t read HEIC, under the site’s Content-Security-Policy', async ({ page }) => {
+  // Chromium has no HEIC decoder, so the page converts it with heic-to on the device, in a worker.
+  await page.goto('/');
+  const heic = readFileSync(new URL('./pothole.heic', import.meta.url));
+  await pickPhoto(page, FIRST_PHOTO, heic, { name: 'IMG_0001.HEIC', mimeType: 'image/heic' });
+  await expect(page.getByText('No location in this photo. You’ll pick the spot next.')).toBeVisible({ timeout: 45_000 });
+  const preview = page.getByRole('img', { name: 'Your photo of the problem' });
+  await expect(preview).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
+  expect(await preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
 });
 
 /**

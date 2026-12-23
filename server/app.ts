@@ -56,6 +56,27 @@ const MINUTE = 60_000;
 const SMALL_BODY_LIMIT = '16kb';
 
 /**
+ * What the app's pages may load. Everything is self-hosted except map tiles. Styles allow inline: Leaflet's markup
+ * and Google's search suggestions (shown unchanged, as its terms require) carry `<style>` and `style=""`. Images
+ * include `data:` (Leaflet's CSS and the photo preview). Workers include `blob:`: the HEIC decoder (heic-to) starts
+ * its worker from one. Nothing may run strings as code, so the decoder is heic-to's `csp` build.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https://tile.openstreetmap.org",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+/**
  * The visitor's address from `header` when it holds one, else `req.ip`. IPv6 addresses are grouped by /56, the
  * library's default, so one connection can't rotate through its own block to get fresh limits.
  */
@@ -282,6 +303,7 @@ export function createApp(deps: AppDeps): Express {
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'X-Frame-Options': 'DENY',
       'Permissions-Policy': 'camera=(self), geolocation=(self)',
+      'Content-Security-Policy': CONTENT_SECURITY_POLICY,
     });
     next();
   });

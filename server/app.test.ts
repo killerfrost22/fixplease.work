@@ -112,13 +112,25 @@ test('health reflects whether research is configured', async () => {
 
 test('every response carries the security headers and no x-powered-by', async () => {
   const base = await start(fakeDeps());
-  for (const path of ['/api/health', '/tech', '/api/x']) {
+  for (const path of ['/', '/api/health', '/tech', '/api/x']) {
     const response = await fetch(`${base}${path}`);
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
     assert.equal(response.headers.get('x-frame-options'), 'DENY');
     assert.equal(response.headers.get('permissions-policy'), 'camera=(self), geolocation=(self)');
     assert.equal(response.headers.get('x-powered-by'), null);
+    const policy = new Map(
+      (response.headers.get('content-security-policy') ?? '').split(';').map((directive) => {
+        const [name, ...sources] = directive.trim().split(/\s+/);
+        return [name, sources] as const;
+      }),
+    );
+    // Scripts only from the site's own files: no inline scripts and no strings run as code.
+    assert.deepEqual(policy.get('script-src'), ["'self'"], path);
+    assert.deepEqual(policy.get('default-src'), ["'self'"], path);
+    assert.deepEqual(policy.get('object-src'), ["'none'"], path);
+    assert.deepEqual(policy.get('base-uri'), ["'none'"], path);
+    assert.deepEqual(policy.get('frame-ancestors'), ["'none'"], path);
   }
 });
 
