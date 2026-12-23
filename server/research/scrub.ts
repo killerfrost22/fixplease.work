@@ -38,8 +38,11 @@ function sentenceIsClean(sentence: string, allowed: VerifiedValues, allowedUrls:
   return true;
 }
 
-// Every form of the words: "photographed" and "pics" talk about a photo as much as "photo" does.
-const PHOTO_WORDS = /\b(?:photo\w*|pics?|pictur\w*|imag(?:e|es|ed|ery)|snapshots?)\b/i;
+// Every form of the words ("photographed" and "pics" talk about a photo as much as "photo" does), but not the
+// streetlight parts that start the same way: a failed photocell ("photo cell", "photo control", "photoelectric eye") is
+// the usual reason a light stays on all day. "Picturesque" is a place name, not a picture.
+const PHOTO_WORDS =
+  /\b(?:photo(?![ -]?(?:cell|control|electric|eye|sensor|switch|voltaic|nic|lumin))(?:s|graph\w*)?|pics?|pictur(?:es?|ed|ing)|imag(?:e|es|ed|ery)|snapshots?)\b/i;
 
 /**
  * Removes every sentence of model-written text that carries an email address, phone number, or link the server
