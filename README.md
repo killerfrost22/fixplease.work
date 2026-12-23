@@ -325,7 +325,7 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 | `POST /api/locations/context` | `{ latitude, longitude }`: map facts for a pin (road, route number, campus, city limits, streetlights). |
 | `POST /api/investigate` | `{ photoDataUrl, location, details }` plus the `X-Captcha-Token` header returns who fixes it, the evidence, and contacts. `photoDataUrl` may be `null` (no photo); then `details` must be at least 5 characters, or the error is `DETAILS_REQUIRED`. On a pilot host, a pin outside the pilot's circle is `OUTSIDE_PILOT_AREA`. With `Accept: text/event-stream`, it streams a `progress` event as each step starts and ends, then one `result` (the report) or `error` (`{ error, code }`); failures before the research starts are still plain JSON errors. `ReportProgress` in `shared/types.ts`. |
 
-Errors are always `{ error, code }`. Shared types live in `shared/types.ts`. Lookups are POSTs with JSON bodies so that searches and pins stay out of URLs, which hosting and proxy logs record.
+Errors are always `{ error, code }`. Shared types live in `shared/types.ts`. Lookups are POSTs with JSON bodies so that searches and pins stay out of URLs, which hosting and proxy logs record. They need `Content-Type: application/json` and answer anything else with 415 `INVALID_REQUEST` before the rate limit counts it, so another site can't use up a visitor's lookups with form or text posts.
 
 ## Glossary
 

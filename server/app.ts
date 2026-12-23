@@ -5,7 +5,7 @@ import { isIP } from 'node:net';
 import { extname, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
-import express, { type ErrorRequestHandler, type Express, type Request, type Response } from 'express';
+import express, { type ErrorRequestHandler, type Express, type Request, type RequestHandler, type Response } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import {
   CAPTCHA_HEADER,
@@ -377,8 +377,18 @@ export function createApp(deps: AppDeps): Express {
     res.json(await captcha.createChallenge());
   });
 
-  // Searches and pins come in the body, never the URL: hosting and proxy logs record URLs.
-  app.post('/api/locations/search', perMinute(30), async (req, res) => {
+  // Searches and pins come in the body, never the URL: hosting and proxy logs record URLs. Only JSON is counted
+  // against the limit: another site can post text or a form from a visitor's browser without asking first (no CORS
+  // preflight), and would otherwise use up that visitor's lookups. JSON from another site needs a preflight, which
+  // this server never grants.
+  const jsonOnly: RequestHandler = (req, _res, next) => {
+    if (!req.is('application/json')) {
+      throw new ApiError(415, 'Send this request as JSON.', 'INVALID_REQUEST');
+    }
+    next();
+  };
+
+  app.post('/api/locations/search', jsonOnly, perMinute(30), async (req, res) => {
     const query = parseSearch(req.body);
     const pilot = pilotForHost(req.get('host'));
     await sendWhileConnected(res, async (signal) => {
@@ -388,12 +398,12 @@ export function createApp(deps: AppDeps): Express {
     });
   });
 
-  app.post('/api/locations/reverse', perMinute(30), async (req, res) => {
+  app.post('/api/locations/reverse', jsonOnly, perMinute(30), async (req, res) => {
     const point = parseCoordinates(req.body);
     await sendWhileConnected(res, (signal) => geo.reversePlace(point, signal));
   });
 
-  app.post('/api/locations/context', perMinute(30), async (req, res) => {
+  app.post('/api/locations/context', jsonOnly, perMinute(30), async (req, res) => {
     const point = parseCoordinates(req.body);
     await sendWhileConnected(res, (signal) => geo.getLocationContext(point, signal));
   });

@@ -263,16 +263,37 @@ test('location endpoints take the search or point in the body, cap search at 5 r
   assert.deepEqual(seen, ['College Park', { latitude: 38.98, longitude: -76.94 }]);
   await expectError(await post(`${base}/api/locations/reverse`, { latitude: 95, longitude: 0 }), 400, 'INVALID_LOCATION');
   await expectError(await post(`${base}/api/locations/search`, { query: 'a' }), 400, 'INVALID_REQUEST');
-  // A form post or other non-JSON body carries nothing the endpoint reads.
+  // A form post or other non-JSON body is refused before it counts against the limit.
   const form = await fetch(`${base}/api/locations/search`, { method: 'POST', body: new URLSearchParams({ query: 'College Park' }) });
-  await expectError(form, 400, 'INVALID_REQUEST');
+  await expectError(form, 415, 'INVALID_REQUEST');
   // The old query-string forms are gone, so nothing private is ever read from a URL.
   await expectError(await fetch(`${base}/api/locations/search?q=College%20Park`), 404, 'NOT_FOUND');
   await expectError(await fetch(`${base}/api/locations/reverse?lat=38.98&lon=-76.94`), 404, 'NOT_FOUND');
   await expectError(await fetch(`${base}/api/locations/context?lat=38.98&lon=-76.94`), 404, 'NOT_FOUND');
-  // Three searches so far; the 31st is refused.
-  for (let i = 0; i < 27; i += 1) await (await post(`${base}/api/locations/search`, { query: 'ab' })).arrayBuffer();
+  // Two searches counted so far (the form post was refused first); the 31st is refused.
+  for (let i = 0; i < 28; i += 1) await (await post(`${base}/api/locations/search`, { query: 'ab' })).arrayBuffer();
   await expectError(await post(`${base}/api/locations/search`, { query: 'ab' }), 429, 'RATE_LIMITED');
+});
+
+test('another site can’t use up a visitor’s lookups with posts the browser sends without asking', async () => {
+  const base = await start(fakeDeps());
+  // Text and form posts go cross-site with no CORS preflight; they must be refused before the limit counts them.
+  const text = { 'Content-Type': 'text/plain' };
+  const simple: Array<[string, Record<string, string>, BodyInit]> = [
+    ['/api/locations/search', text, JSON.stringify({ query: 'College Park' })],
+    // A form body; fetch sets application/x-www-form-urlencoded.
+    ['/api/locations/reverse', {}, new URLSearchParams({ latitude: '38.98', longitude: '-76.94' })],
+    ['/api/locations/context', text, '{"latitude":38.98,"longitude":-76.94}'],
+  ];
+  for (let i = 0; i < 35; i += 1) {
+    for (const [path, headers, body] of simple) {
+      const response = await fetch(`${base}${path}`, { method: 'POST', headers: { Origin: 'https://evil.example', ...headers }, body });
+      await expectError(response, 415, 'INVALID_REQUEST');
+    }
+  }
+  assert.equal((await post(`${base}/api/locations/search`, { query: 'College Park' })).status, 200);
+  assert.equal((await post(`${base}/api/locations/reverse`, { latitude: 38.98, longitude: -76.94 })).status, 200);
+  assert.equal((await post(`${base}/api/locations/context`, { latitude: 38.98, longitude: -76.94 })).status, 200);
 });
 
 test('a body over 6 MB is 413 PAYLOAD_TOO_LARGE; other endpoints cap at 16 kB', async () => {
