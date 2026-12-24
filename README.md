@@ -171,7 +171,7 @@ Demoing on shared venue Wi-Fi? Everyone shows up as one address, so raise `RESEA
 server/                    Express API (run with tsx)
   index.ts                 Entry: loads .env, wires the real services, listens on HOST:PORT
   app.ts                   Routes, rate limits, same-origin check, captcha check, report progress as Server-Sent
-                           Events, serves dist/ in production
+                           Events, security headers (Content-Security-Policy), serves dist/ in production
   pilot-shell.ts           A pilot host's app shell: its own title, description, and share image
   config.ts                Reads PORT, HOST, TRUST_PROXY, RENDER, RESEARCH_RATE_LIMIT
   captcha.ts               Self-hosted ALTCHA proof-of-work challenges, single-use
@@ -228,7 +228,7 @@ npm run build     # type check + production build into dist/
 
 Tests sit next to the code they test as `*.test.ts`: server tests under `server/`, shared ones under `shared/`, client tests in `src/lib/`.
 
-End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes, and in WebKit (Safari's engine) as an iPhone: the report with and without a photo (checking the uploaded photo has no metadata left, even from an encoder that adds its own as Safari's does), a removed or replaced photo taking its suggested spot with it, a photo that finishes decoding late, the whole flow by keyboard, Cancel, a failed lookup (focus, and the error in view at 320 px), the offline banner, axe on every page and step, and the service worker, including opening the kept page when the network is too slow. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
+End-to-end tests (`e2e/`) drive the production build in Chromium at phone and desktop sizes, and in WebKit (Safari's engine) as an iPhone: the report with and without a photo (checking the uploaded photo has no metadata left, even from an encoder that adds its own as Safari's does), a removed or replaced photo taking its suggested spot with it, a photo that finishes decoding late, the whole flow by keyboard, Cancel, a failed lookup (focus, and the error in view at 320 px), the offline banner, axe on every page and step, the service worker, including opening the kept page when the network is too slow, a HEIC photo converted on the device, and that no search, pin, note, or email text ever appears in a URL. Every test runs under the server's Content-Security-Policy and fails on any violation. Their server uses the real bot check and rate limits with fixed answers for map facts and research, so they need no key and make no outside requests. They use ports 8811 and 8812 and write their report to `playwright-report/`.
 
 ```sh
 npx playwright install chromium webkit   # once
@@ -289,7 +289,7 @@ fixplease.work is one Render web service (Node runtime) that deploys automatical
 
 Every request reaches a Render service through Cloudflare, which puts the visitor's address in `CF-Connecting-IP` and refuses requests that already carry that header, so visitors can't forge it. Render sets `RENDER=true` on every service, and when it's set the rate limits key on that header. `TRUST_PROXY` only matters if the header is missing.
 
-To check the limits after a deploy, request <https://fixplease.work/api/locations/search?q=ab> a few times and compare the `pk` in the `RateLimit-Policy` response header. It should stay the same on every request and equal `base64(first 12 hex characters of sha256(your IP))`; a spoofed `X-Forwarded-For` header must not change it.
+To check the limits after a deploy, send `curl -si https://fixplease.work/api/locations/search -H 'Content-Type: application/json' -d '{"query":"ab"}'` a few times and compare the `pk` in the `RateLimit-Policy` response header. It should stay the same on every request and equal `base64(first 12 hex characters of sha256(your IP))`; a spoofed `X-Forwarded-For` header must not change it.
 
 ### Pilot subdomain
 
@@ -309,6 +309,8 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 - Map tiles and address lookups come from OpenStreetMap. The pin's coordinates also go to the U.S. Census Bureau (city limits, county, nearest road, campus). Only while OpenStreetMap's search is down, a typed street address goes to the Census geocoder, and a search it can't match (a place name) to Photon, komoot's OpenStreetMap search.
 - Your browser keeps a copy of the site's page, code, and fonts (a service worker) so it opens faster and offline. Nothing from a report is stored.
 - The bot check is a self-hosted proof of work (ALTCHA) that runs quietly in the browser.
+- Searches, pins, and notes travel in request bodies, never in URLs. Render and Cloudflare may log each request's time, IP address, method, and path (`POST /api/locations/search`); searches and pins are never part of that. The Privacy page says so.
+- The server sends a Content-Security-Policy (`CONTENT_SECURITY_POLICY` in `server/app.ts`): scripts, fonts, and requests come only from the site itself, and nothing runs strings as code (so HEIC photos use heic-to's `csp` build). Styles may also be inline (Leaflet, Google's search suggestions), images `data:` or OpenStreetMap's tiles, and workers `blob:` (the HEIC decoder's). Adding anything from another origin means adding it there; the end-to-end tests fail on any violation. `npm run dev` serves pages from Vite without the policy, so violations show only on a production build (`npm run build && npm start`) or in the end-to-end tests.
 
 **Not for emergencies.** If someone is hurt, or wires are down, call your local emergency number.
 
@@ -318,12 +320,12 @@ Render's Hobby plan includes 2 custom domains; each one past that costs $0.25 a 
 |---|---|
 | `GET /api/health` | Whether the Gemini key is configured. |
 | `GET /api/captcha/challenge` | Single-use proof-of-work challenge. |
-| `GET /api/locations/search?q=` | Address search. On a pilot host, only places inside the pilot's circle. When Nominatim is down, street addresses fall back to the U.S. Census geocoder, and place names to Photon. |
-| `GET /api/locations/reverse?lat=&lon=` | Address for a pin. |
-| `GET /api/locations/context?lat=&lon=` | Map facts for a pin (road, route number, campus, city limits, streetlights). |
+| `POST /api/locations/search` | `{ query }`: address search, up to 5 places. On a pilot host, only places inside the pilot's circle. When Nominatim is down, street addresses fall back to the U.S. Census geocoder, and place names to Photon. |
+| `POST /api/locations/reverse` | `{ latitude, longitude }`: address for a pin, or `null`. |
+| `POST /api/locations/context` | `{ latitude, longitude }`: map facts for a pin (road, route number, campus, city limits, streetlights). |
 | `POST /api/investigate` | `{ photoDataUrl, location, details }` plus the `X-Captcha-Token` header returns who fixes it, the evidence, and contacts. `photoDataUrl` may be `null` (no photo); then `details` must be at least 5 characters, or the error is `DETAILS_REQUIRED`. On a pilot host, a pin outside the pilot's circle is `OUTSIDE_PILOT_AREA`. With `Accept: text/event-stream`, it streams a `progress` event as each step starts and ends, then one `result` (the report) or `error` (`{ error, code }`); failures before the research starts are still plain JSON errors. `ReportProgress` in `shared/types.ts`. |
 
-Errors are always `{ error, code }`. Shared types live in `shared/types.ts`.
+Errors are always `{ error, code }`. Shared types live in `shared/types.ts`. Lookups are POSTs with JSON bodies so that searches and pins stay out of URLs, which hosting and proxy logs record. They need `Content-Type: application/json` and answer anything else with 415 `INVALID_REQUEST` before the rate limit counts it, so another site can't use up a visitor's lookups with form or text posts.
 
 ## Glossary
 

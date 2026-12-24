@@ -8,6 +8,7 @@ import {
   type InvestigationRequest,
   type LocationContext,
   type Place,
+  type PlaceSearchRequest,
   type ReportProgress,
 } from '../../shared/types';
 import { solveCaptchaInWorker, type CaptchaSolver } from './captcha';
@@ -202,24 +203,37 @@ async function postInvestigation(
   throw new ApiRequestError(0, 'The connection closed before the report finished.', 'NETWORK_ERROR');
 }
 
-const pointQuery = (point: Coordinates) =>
-  new URLSearchParams({ lat: String(point.latitude), lon: String(point.longitude) }).toString();
+/**
+ * POSTs `body` as JSON. Address lookups use this instead of a query string: URLs end up in hosting and proxy logs,
+ * and what someone searched for or where they pinned must not.
+ */
+function postJson<T>(path: string, body: unknown, signal: AbortSignal | undefined): Promise<T> {
+  return requestJson<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+const point = ({ latitude, longitude }: Coordinates): Coordinates => ({ latitude, longitude });
 
 export function fetchHealth(signal?: AbortSignal): Promise<Health> {
   return requestJson<Health>('/api/health', { signal });
 }
 
 export function searchPlaces(query: string, signal?: AbortSignal): Promise<Place[]> {
-  return requestJson<Place[]>(`/api/locations/search?${new URLSearchParams({ q: query })}`, { signal });
+  const body: PlaceSearchRequest = { query };
+  return postJson<Place[]>('/api/locations/search', body, signal);
 }
 
-/** `null` when the geocoder has no address for the point. */
-export function reversePlace(point: Coordinates, signal?: AbortSignal): Promise<Place | null> {
-  return requestJson<Place | null>(`/api/locations/reverse?${pointQuery(point)}`, { signal });
+/** `null` when the geocoder has no address for the spot. */
+export function reversePlace(spot: Coordinates, signal?: AbortSignal): Promise<Place | null> {
+  return postJson<Place | null>('/api/locations/reverse', point(spot), signal);
 }
 
-export function fetchLocationContext(point: Coordinates, signal?: AbortSignal): Promise<LocationContext> {
-  return requestJson<LocationContext>(`/api/locations/context?${pointQuery(point)}`, { signal });
+export function fetchLocationContext(spot: Coordinates, signal?: AbortSignal): Promise<LocationContext> {
+  return postJson<LocationContext>('/api/locations/context', point(spot), signal);
 }
 
 export interface InvestigationOptions {

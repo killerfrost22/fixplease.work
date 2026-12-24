@@ -11,10 +11,16 @@ const BLANK_PNG = Buffer.from(
   'base64',
 );
 
+/** How browsers word a Content-Security-Policy refusal in the console, and in errors from workers. */
+const CSP_MESSAGE = /Content[ -]Security[ -]Policy/i;
+
 /**
  * Every test runs offline: only the local test servers answer (127.0.0.1, and *.localhost for pilot hosts, which
  * browsers send to the same machine). Map tiles (OpenStreetMap) load as blank squares, so the map behaves as it does
  * online; any other outside request fails as on a dead network.
+ *
+ * Every test also runs under the server's Content-Security-Policy and fails if the page breaks it anywhere: a
+ * blocked script, style, image, font, worker, or request is a feature that works without the policy and not with it.
  */
 export const test = base.extend({
   // A private-range address per test (and per repeat), so tests never use up each other's rate limits.
@@ -24,13 +30,31 @@ export const test = base.extend({
   },
   context: async ({ context }, use) => {
     await context.route(
-      (url) => url.hostname !== '127.0.0.1' && !url.hostname.endsWith('.localhost'),
+      // Only the network: WebKit routes blob: URLs too (with no hostname), and aborting one kills the HEIC decoder's
+      // worker, which the page starts from a blob: URL.
+      (url) => /^https?:$/.test(url.protocol) && url.hostname !== '127.0.0.1' && !url.hostname.endsWith('.localhost'),
       (route) =>
         route.request().resourceType() === 'image'
           ? route.fulfill({ status: 200, contentType: 'image/png', body: BLANK_PNG })
           : route.abort('internetdisconnected'),
     );
+    const violations: string[] = [];
+    // The page reports each violation as an event; the console and worker errors catch any it can't (inside workers).
+    await context.addInitScript(() => {
+      document.addEventListener(
+        'securitypolicyviolation',
+        (event) => console.error(`Content Security Policy: ${event.violatedDirective} blocked ${event.blockedURI || 'inline'}`),
+        true,
+      );
+    });
+    context.on('console', (message) => {
+      if (CSP_MESSAGE.test(message.text())) violations.push(message.text());
+    });
+    context.on('weberror', (error) => {
+      if (CSP_MESSAGE.test(error.error().message)) violations.push(error.error().message);
+    });
     await use(context);
+    expect(violations, 'Content-Security-Policy violations').toEqual([]);
   },
 });
 

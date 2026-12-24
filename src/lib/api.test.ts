@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
-import { CAPTCHA_HEADER, type Investigation, type InvestigationRequest, type ReportProgress } from '../../shared/types';
-import { ApiRequestError, fetchHealth, requestInvestigation, reversePlace, searchPlaces } from './api';
+import { CAPTCHA_HEADER, type Investigation, type InvestigationRequest, type Place, type ReportProgress } from '../../shared/types';
+import { ApiRequestError, fetchHealth, fetchLocationContext, requestInvestigation, reversePlace, searchPlaces } from './api';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -73,16 +73,33 @@ describe('JSON helpers', () => {
     await assert.rejects(pending, isCode('ABORTED', 0));
   });
 
-  test('reversePlace accepts a null body and sends lat/lon', async () => {
+  /** Hosting and proxy logs record URLs, so what the user searched for or pinned goes in a JSON body instead. */
+  const postedJson = (call: Call) => {
+    assert.equal(call.init?.method, 'POST');
+    assert.equal(new Headers(call.init?.headers).get('Content-Type'), 'application/json');
+    return JSON.parse(String(call.init?.body)) as unknown;
+  };
+
+  test('reversePlace accepts a null body and posts only the point', async () => {
     const calls = fakeFetch(() => json(null));
     assert.equal(await reversePlace({ latitude: 38.98, longitude: -76.93 }), null);
-    assert.equal(calls[0].url, '/api/locations/reverse?lat=38.98&lon=-76.93');
+    assert.equal(calls[0].url, '/api/locations/reverse');
+    assert.deepEqual(postedJson(calls[0]), { latitude: 38.98, longitude: -76.93 });
   });
 
-  test('searchPlaces encodes the query', async () => {
+  test('fetchLocationContext posts the point without the place name', async () => {
+    const calls = fakeFetch(() => json({}));
+    const place: Place = { latitude: 38.98, longitude: -76.93, label: '4306 Campus Drive', address: null };
+    await fetchLocationContext(place);
+    assert.equal(calls[0].url, '/api/locations/context');
+    assert.deepEqual(postedJson(calls[0]), { latitude: 38.98, longitude: -76.93 });
+  });
+
+  test('searchPlaces posts the query as it was typed', async () => {
     const calls = fakeFetch(() => json([]));
     assert.deepEqual(await searchPlaces('4306 Campus Dr & Regents'), []);
-    assert.equal(calls[0].url, '/api/locations/search?q=4306+Campus+Dr+%26+Regents');
+    assert.equal(calls[0].url, '/api/locations/search');
+    assert.deepEqual(postedJson(calls[0]), { query: '4306 Campus Dr & Regents' });
   });
 });
 

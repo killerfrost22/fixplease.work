@@ -5,7 +5,7 @@ import { isIP } from 'node:net';
 import { extname, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
-import express, { type ErrorRequestHandler, type Express, type Request, type Response } from 'express';
+import express, { type ErrorRequestHandler, type Express, type Request, type RequestHandler, type Response } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import {
   CAPTCHA_HEADER,
@@ -23,7 +23,7 @@ import type { Captcha } from './captcha.js';
 import type { ServerConfig } from './config.js';
 import { ApiError } from './errors.js';
 import { pilotShell } from './pilot-shell.js';
-import { parseCoordinatesQuery, parseInvestigationRequest, parseSearchQuery } from './validation.js';
+import { parseCoordinates, parseInvestigationRequest, parseSearch } from './validation.js';
 
 export interface GeoDeps {
   /** `within`: only places inside this circle (a pilot's area). */
@@ -54,6 +54,27 @@ export interface AppDeps {
 
 const MINUTE = 60_000;
 const SMALL_BODY_LIMIT = '16kb';
+
+/**
+ * What the app's pages may load. Everything is self-hosted except map tiles. Styles allow inline: Leaflet's markup
+ * and Google's search suggestions (shown unchanged, as its terms require) carry `<style>` and `style=""`. Images
+ * include `data:` (Leaflet's CSS and the photo preview). Workers include `blob:`: the HEIC decoder (heic-to) starts
+ * its worker from one. Nothing may run strings as code, so the decoder is heic-to's `csp` build.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https://tile.openstreetmap.org",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
 
 /**
  * The visitor's address from `header` when it holds one, else `req.ip`. IPv6 addresses are grouped by /56, the
@@ -282,6 +303,7 @@ export function createApp(deps: AppDeps): Express {
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'X-Frame-Options': 'DENY',
       'Permissions-Policy': 'camera=(self), geolocation=(self)',
+      'Content-Security-Policy': CONTENT_SECURITY_POLICY,
     });
     next();
   });
@@ -355,8 +377,19 @@ export function createApp(deps: AppDeps): Express {
     res.json(await captcha.createChallenge());
   });
 
-  app.get('/api/locations/search', perMinute(30), async (req, res) => {
-    const query = parseSearchQuery(req.query);
+  // Searches and pins come in the body, never the URL: hosting and proxy logs record URLs. Only JSON is counted
+  // against the limit: another site can post text or a form from a visitor's browser without asking first (no CORS
+  // preflight), and would otherwise use up that visitor's lookups. JSON from another site needs a preflight, which
+  // this server never grants.
+  const jsonOnly: RequestHandler = (req, _res, next) => {
+    if (!req.is('application/json')) {
+      throw new ApiError(415, 'Send this request as JSON.', 'INVALID_REQUEST');
+    }
+    next();
+  };
+
+  app.post('/api/locations/search', jsonOnly, perMinute(30), async (req, res) => {
+    const query = parseSearch(req.body);
     const pilot = pilotForHost(req.get('host'));
     await sendWhileConnected(res, async (signal) => {
       const places = await geo.searchPlaces(query, signal, pilot ?? undefined);
@@ -365,13 +398,13 @@ export function createApp(deps: AppDeps): Express {
     });
   });
 
-  app.get('/api/locations/reverse', perMinute(30), async (req, res) => {
-    const point = parseCoordinatesQuery(req.query);
+  app.post('/api/locations/reverse', jsonOnly, perMinute(30), async (req, res) => {
+    const point = parseCoordinates(req.body);
     await sendWhileConnected(res, (signal) => geo.reversePlace(point, signal));
   });
 
-  app.get('/api/locations/context', perMinute(30), async (req, res) => {
-    const point = parseCoordinatesQuery(req.query);
+  app.post('/api/locations/context', jsonOnly, perMinute(30), async (req, res) => {
+    const point = parseCoordinates(req.body);
     await sendWhileConnected(res, (signal) => geo.getLocationContext(point, signal));
   });
 
@@ -427,7 +460,10 @@ export function createApp(deps: AppDeps): Express {
     // body-parser errors carry a `type`; their raw `body` is never logged or echoed.
     const type = typeof error === 'object' && error !== null && 'type' in error ? String(error.type) : '';
     if (type === 'entity.too.large') {
-      const tooLarge = new ApiError(413, 'That photo is too large to send. Try a smaller photo.', 'PAYLOAD_TOO_LARGE');
+      // Only a report carries a photo; every other endpoint takes a small JSON body.
+      const message =
+        req.path === '/api/investigate' ? 'That photo is too large to send. Try a smaller photo.' : 'That request is too large to send.';
+      const tooLarge = new ApiError(413, message, 'PAYLOAD_TOO_LARGE');
       res.status(413).json(tooLarge.toBody());
       return;
     }

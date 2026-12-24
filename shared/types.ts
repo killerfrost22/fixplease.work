@@ -28,7 +28,17 @@ export interface Place extends Coordinates {
   address: PlaceAddress | null;
 }
 
-// ---------------------------------------------------------------- map facts (GET /api/locations/context)
+// ---------------------------------------------------------------- address lookups
+// POST, with the search or the point in a JSON body: URLs end up in hosting and proxy logs, bodies don't.
+
+/** POST /api/locations/search answers with up to 5 `Place`s. */
+export interface PlaceSearchRequest {
+  query: string;
+}
+
+// POST /api/locations/reverse takes `Coordinates` and answers with a `Place`, or `null` when there's no address there.
+
+// ---------------------------------------------------------------- map facts (POST /api/locations/context, `Coordinates`)
 
 export interface RoadFact {
   name: string | null;

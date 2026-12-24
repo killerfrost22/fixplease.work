@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import exifr from 'exifr';
-import type { InvestigationRequest } from '../shared/types.js';
+import type { Coordinates, InvestigationRequest, PlaceSearchRequest } from '../shared/types.js';
 import { OFFICE, OFFICE_EMAIL, SPOT, SPOT_LABEL } from './data';
 import { CAMERA_MAKE, jpegMarkers, withExif } from './exif';
 import { NO_RESEARCH_URL } from './harness';
@@ -107,9 +108,9 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
 
   await expect(page.getByText('This photo has a location. We’ll suggest that spot; you confirm it.')).toBeVisible();
   // The suggestion is a pin at the photo's GPS, waiting for the user: not confirmed, and the note still locked.
-  const query = new URL((await reverse).url()).searchParams;
-  expect(Number(query.get('lat'))).toBeCloseTo(SPOT.latitude, 6);
-  expect(Number(query.get('lon'))).toBeCloseTo(SPOT.longitude, 6);
+  const point = (await reverse).postDataJSON() as Coordinates;
+  expect(point.latitude).toBeCloseTo(SPOT.latitude, 6);
+  expect(point.longitude).toBeCloseTo(SPOT.longitude, 6);
   await expect(page.getByText('From your photo’s location')).toBeVisible();
   await expect(page.getByText('Check it’s right before you confirm.')).toBeVisible();
   await expect(page.getByText(SPOT_LABEL)).toBeVisible();
@@ -141,11 +142,80 @@ test('photo GPS suggests a pin the user confirms, and the photo is sent without 
 const FIRST_PHOTO = /^(From your library|Choose a photo)$/;
 
 /** Picks `buffer` as the photo through the button named `button` (the first pick, or Replace). */
-async function pickPhoto(page: Page, button: RegExp, buffer: Buffer) {
+async function pickPhoto(page: Page, button: RegExp, buffer: Buffer, file = { name: 'pothole.jpg', mimeType: 'image/jpeg' }) {
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: button }).click();
-  await (await chooser).setFiles({ name: 'pothole.jpg', mimeType: 'image/jpeg', buffer });
+  await (await chooser).setFiles({ ...file, buffer });
 }
+
+test('what the user searches for, pins, and writes never goes into a URL', async ({ page, context }) => {
+  // Hosting and proxy logs record every request's URL, so searches, spots, and notes travel only in request bodies.
+  const urls: string[] = [];
+  context.on('request', (request) => urls.push(request.url()));
+  const search = '4300 Campus Drive, College Park';
+
+  await page.goto('/');
+  // A photo with GPS: its spot is looked up as an address.
+  const reverse = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/locations/reverse');
+  await pickPhoto(page, FIRST_PHOTO, withExif(await drawPhoto(page), SPOT));
+  expect((await reverse).method()).toBe('POST');
+  await expect(page.getByText('From your photo’s location')).toBeVisible();
+
+  const searched = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/locations/search');
+  const searchBox = page.getByRole('searchbox', { name: 'Search for an address or place' });
+  await searchBox.fill(search);
+  await searchBox.press('Enter');
+  expect((await searched).postDataJSON() as PlaceSearchRequest).toEqual({ query: search });
+  await page.getByRole('region', { name: 'Search results' }).getByRole('button', { name: SPOT_LABEL }).click();
+  const facts = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/locations/context');
+  await confirmPin(page);
+  const point = (await facts).postDataJSON() as Coordinates;
+  expect(point.latitude).toBeCloseTo(SPOT.latitude, 6);
+  await page.getByRole('textbox', { name: /Where exactly/ }).fill(NOTE);
+  await sendButton(page).click();
+  const result = page.getByRole('region', { name: OFFICE });
+  await expect(result.getByRole('textbox', { name: 'Message' })).toHaveValue(/I've attached a photo\./, RESULT_WAIT);
+
+  const sensitive = [search, SPOT_LABEL, NOTE, OFFICE_EMAIL, String(SPOT.latitude), String(SPOT.longitude)].map((text) =>
+    text.slice(0, 12).toLowerCase(),
+  );
+  const apiCalls = urls.filter((url) => new URL(url).pathname.startsWith('/api/'));
+  expect(apiCalls.map((url) => new URL(url).pathname)).toEqual(
+    expect.arrayContaining(['/api/locations/reverse', '/api/locations/search', '/api/locations/context', '/api/investigate']),
+  );
+  const decode = (text: string) => {
+    try {
+      return decodeURIComponent(text);
+    } catch {
+      return text;
+    }
+  };
+  for (const url of urls) {
+    const readable = decode(url.replace(/\+/g, ' ')).toLowerCase();
+    for (const text of sensitive) expect(readable, `${url} contains "${text}"`).not.toContain(text);
+  }
+  for (const url of apiCalls) expect(new URL(url).search, url).toBe('');
+});
+
+test('a HEIC photo opens even where the browser can’t read HEIC, under the site’s Content-Security-Policy', async ({ page }) => {
+  // Safari reads HEIC itself, so every browser's own decoder is made to refuse it here: the page then converts the
+  // photo with heic-to on the device, in a worker started from a blob: URL, as Chrome and Android always do.
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    // The wrapper passes its arguments through unchanged; TypeScript can't express that over the overloads.
+    window.createImageBitmap = ((...args: Parameters<typeof decode>) =>
+      args[0] instanceof Blob && args[0].type === 'image/heic'
+        ? Promise.reject(new DOMException('The source image could not be decoded.', 'InvalidStateError'))
+        : decode(...args)) as typeof window.createImageBitmap;
+  });
+  await page.goto('/');
+  const heic = readFileSync(new URL('./pothole.heic', import.meta.url));
+  await pickPhoto(page, FIRST_PHOTO, heic, { name: 'IMG_0001.HEIC', mimeType: 'image/heic' });
+  await expect(page.getByText('No location in this photo. You’ll pick the spot next.')).toBeVisible({ timeout: 45_000 });
+  const preview = page.getByRole('img', { name: 'Your photo of the problem' });
+  await expect(preview).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
+  expect(await preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+});
 
 /**
  * Makes the next photo decode wait until the returned function is called, like a large HEIC that takes seconds.

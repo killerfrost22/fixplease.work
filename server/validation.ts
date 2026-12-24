@@ -91,30 +91,22 @@ export function parseInvestigationRequest(body: unknown): InvestigationRequest {
   return { photoDataUrl: photo ? photo.data : null, location: place, details: details.data };
 }
 
-/** Query values arrive as strings; empty strings and things like `1e999` must not slip through as numbers. */
-const decimal = z
-  .string()
-  .trim()
-  .regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/)
-  .transform(Number);
+const coordinatesSchema = z.object({ latitude, longitude });
 
-const coordinatesQuerySchema = z.object({
-  lat: decimal.pipe(latitude),
-  lon: decimal.pipe(longitude),
-});
+const searchSchema = z.object({ query: z.string().trim().min(2).max(200) });
 
-const searchQuerySchema = z.object({ q: z.string().trim().min(2).max(200) });
-
-export function parseCoordinatesQuery(query: unknown): Coordinates {
-  const result = coordinatesQuerySchema.safeParse(query);
+/** Validates the `Coordinates` body of `POST /api/locations/reverse` and `/context`. */
+export function parseCoordinates(body: unknown): Coordinates {
+  const result = coordinatesSchema.safeParse(body);
   if (!result.success) throw new ApiError(400, BAD_LOCATION_MESSAGE, 'INVALID_LOCATION');
-  return { latitude: result.data.lat, longitude: result.data.lon };
+  return result.data;
 }
 
-export function parseSearchQuery(query: unknown): string {
-  const result = searchQuerySchema.safeParse(query);
+/** Validates the `PlaceSearchRequest` body of `POST /api/locations/search`; returns the trimmed query. */
+export function parseSearch(body: unknown): string {
+  const result = searchSchema.safeParse(body);
   if (!result.success) {
     throw new ApiError(400, 'Type at least 2 characters (and at most 200) to search for an address.', 'INVALID_REQUEST');
   }
-  return result.data.q;
+  return result.data.query;
 }

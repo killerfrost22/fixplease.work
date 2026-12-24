@@ -167,8 +167,9 @@ async function decodePhoto(file: File, type: ImageType): Promise<ImageBitmap> {
     if (type !== 'heic') throw new PhotoError('UNREADABLE');
   }
   try {
-    // Dynamic on purpose: the decoder is ~0.8 MB gzip and must stay out of the 160 kB first-load JS budget.
-    const { heicTo } = await import('heic-to');
+    // Dynamic on purpose: the decoder is ~0.8 MB gzip and must stay out of the 160 kB first-load JS budget. The `csp`
+    // build never evaluates strings as code, which the site's Content-Security-Policy (no 'unsafe-eval') would block.
+    const { heicTo } = await import('heic-to/csp');
     // libheif applies the HEIF rotation and mirror boxes itself, so this bitmap is upright too.
     return await heicTo({ blob: file, type: 'bitmap' });
   } catch {
